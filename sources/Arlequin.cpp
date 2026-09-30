@@ -4556,7 +4556,7 @@ PetscErrorCode Arlequin<DIM,DEG>::FormFunction(SNES fSNES, Vec u,Vec b, void *pt
 template<int DIM, int DEG>
 void Arlequin<DIM,DEG>::solveArlequinProblemSNES(double tolerance){
 
-    
+    std::cout << "Solving Arlequin Problem with SNES" << std::endl;
     SNESCreate(PETSC_COMM_WORLD,&fSNES);
     
     SNESSetFunction(fSNES,b,FormFunction,&(*this));

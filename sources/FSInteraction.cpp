@@ -603,7 +603,7 @@ void FSInteraction<DIM,DEG>::setFluidAndSolidModels(FluidModel fluid, char *in_s
 //---------SETS FLUID AND SOLID MODELS AND GETS ITS BASIC INFORMATIONS----------
 //------------------------------------------------------------------------------
 template<int DIM, int DEG>
-void FSInteraction<DIM,DEG>::setArlequinAndSolidModels(ArlequinModel arlq, char *in_solid){
+void FSInteraction<DIM,DEG>::setArlequinAndSolidModels(ArlequinModel &arlq, char *in_solid){
     
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
     MPI_Comm_size(PETSC_COMM_WORLD, &size);

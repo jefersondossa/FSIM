@@ -22,10 +22,10 @@
         Geometry* fluid1 = new Geometry(0);
         double e = 5;
 
-        double a1 = 3;
+        double a1 = 4;
         double z = 0.;
-        double a = 60.;
-        double b = 250.;
+        double a = 70.;
+        double b = 400.;
         double as = 7.5;
 
         Point* p000 = fluid1 -> addPoint({-a,-a},a1,false);
@@ -374,8 +374,8 @@
 
 	MPI_Barrier(PETSC_COMM_WORLD);   
     
-    coarseModel.meshReading(fluid1,"../turbine_data.txt","../coarse_2turbines.msh","mirror.txt",0);
-    fineModel.meshReading(fluid2,"../turbine_data.txt","../fine_2turbines.msh","mirror_fine.txt",0);
+    coarseModel.meshReading(fluid1,"../turbine_data.txt","coarse.msh","mirror.txt",0);
+    fineModel.meshReading(fluid2,"../turbine_data.txt","fine.msh","mirror_fine.txt",0);
    // } 
 	MPI_Barrier(PETSC_COMM_WORLD);
 
@@ -388,6 +388,9 @@
         
   
     arlequinProblem.setFluidModels(coarseModel, fineModel);
+    arlequinProblem.setArlequinStabilization(ArlequinStabType::EOption1);
+
+    arlequinProblem.UnsetUseSNES();
     coupledProblem.setArlequinAndSolidModels(arlequinProblem,in_solid);
 
     //Remove the laplace contrain for the turbine axis
@@ -398,16 +401,16 @@
         }
     }
 
-    fineModel.readInitialValues("../resultFine104000.h5","../resultFine104001.h5");
-    coarseModel.readInitialValues("../resultCoarse104000.h5","../resultCoarse104001.h5");
+    // fineModel.readInitialValues("../resultFine104000.h5","../resultFine104001.h5");
+    // coarseModel.readInitialValues("../resultCoarse104000.h5","../resultCoarse104001.h5");
 
-    fineModel.getNumberOfTimeSteps() = 10;
-    coarseModel.getNumberOfTimeSteps() = 10;
-    arlequinProblem.numTimeSteps = 10;
+    fineModel.getNumberOfTimeSteps() = 100000;
+    coarseModel.getNumberOfTimeSteps() = 100000;
+    arlequinProblem.numTimeSteps = 1000000;
 
-    arlequinProblem.UnsetUseSNES();
+    
     arlequinProblem.solveArlequinProblem(4, 1.e-7, 2, 1);
 
-
-    coupledProblem.solveFSIProblemArlequin(100000);
+    
+    // coupledProblem.solveFSIProblemArlequin(100000);
    

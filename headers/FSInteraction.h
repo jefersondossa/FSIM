@@ -114,7 +114,7 @@ public:
 
     /// Sets the Arlequin and solid models and perform the preprocessing tasks
     /// @param Arlequin Arlequin fluid model @param char* solid input file
-    void setArlequinAndSolidModels(ArlequinModel arlq, char *in_solid);
+    void setArlequinAndSolidModels(ArlequinModel &arlq, char *in_solid);
     
     /// Perform the fluid preprocessing tasks
     void preProcessFluid();

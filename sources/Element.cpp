@@ -1262,7 +1262,8 @@ void Element<DIM,DEG>::getParameterArlequin(int &index, double &tARLQ_, double &
     //     tARLQ_ = djac_ * std::sqrt(u_ * u_ + v_ * v_) / std::sqrt(lagMx_ * lagMx_ + lagMy_ * lagMy_);//-tSUPG_*1;
     // }else{
     // tARLQ_ = -1. * k1 * tSUPG_ * 1.e-2;
-    tARLQ_ = -1.e1 * k1 * tSUPG_;
+    tARLQ_ = -1.e0 * k1 * tSUPG_;
+    tauAlequin = tARLQ_;
     //}
     //tARLQ_ = 0.;
 
@@ -2919,6 +2920,8 @@ void Element<DIM,DEG>::getLagrangeMultipliersArlequinSameMesh(MatrixDouble &arle
                                                               VecDouble &ML1, VecDouble &t1, VecDouble &j1, 
                                                               VecDouble &kk1, VecDouble &p1){
 
+    
+    
     VecDouble xsi(DIM);    
     MatrixDouble dphi_dx(nElNodes,DIM);
     int dimddphi = DIM == 2 ? 3 : 6;
@@ -3008,6 +3011,7 @@ void Element<DIM,DEG>::getLagrangeMultipliersArlequinSameMesh(MatrixDouble &arle
                 // AM = DI->phi_(i,index) * DI->phi_(j,index) *  tARLQ_ * wna_* alpha_m;
 
                 // LL = -2 * phi_[i] * phi_[j] * tauAlequin / dens_;
+                
                 for (int m = DIM; m--; ) LL += dphi_dx(i,m) * dphi_dx(j,m)  * tauAlequin / dens_;
 
                 // Lpx = -(dphi_dx[0][i] * dp_dxx + dphi_dx[1][i] * dp_dxy) * intPointWeightFunction(index)
@@ -3055,7 +3059,7 @@ void Element<DIM,DEG>::getLagrangeMultipliersArlequinSameMesh(MatrixDouble &arle
                 for (int m = DIM; m--; ) LLx -= dphi_dx(i,m) * dL_dx(k,m)/wna_ * tauAlequin / dens_;
                 double Amx = 0.;
                 // double Amx = - DI->phi_(i,index) * am_[k] ;
-                arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_  * wna_;
+                // arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_  * wna_;
 
             }
 
@@ -3426,7 +3430,7 @@ void Element<DIM,DEG>::getLagrangeMultipliersArlequinSameMeshVector(VecDouble &a
                 for (int m = DIM; m--; ) LLx -= dphi_dx(i,m) * dL_dx(k,m)/wna_ * tauAlequin / dens_;
                 double Amx = 0.;
                 // double Amx = - DI->phi_(i,index) * am_[k] ;
-                arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_  * wna_;
+                // arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_  * wna_;
 
             }
 
@@ -4462,7 +4466,7 @@ void Element<DIM,DEG>::getLagrangeMultipliersArlequinDifferentMesh(int &ielem, d
                     double LLx = 0.;
                     for (int m = DIM; m--; ) LLx -= dphiL_dx(i,m) * dL_dx(k,m)/wna_ * tauAlequin / dens_;
 
-                    arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_ * wna_;
+                    // arlequinStabVector[DIM*i+k] += (Amx + LLx) * weight_ * djac_ * wna_;
 
                     //New stabilization (Pati)
                     // ML0[DIM*i+k] = DI->phi_(i,index) * um_[k] * weight_ * djac_;
