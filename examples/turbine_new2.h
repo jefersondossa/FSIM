@@ -25,25 +25,26 @@
         double a1 = 4;
         double z = 0.;
         double a = 70.;
-        double b = 400.;
+        double b = 500.;
         double as = 7.5;
+        double a10 = 8.;
 
         Point* p000 = fluid1 -> addPoint({-a,-a},a1,false);
         Point* p001 = fluid1 -> addPoint({-2-e,-a},a1,false);
         Point* p002 = fluid1 -> addPoint({ 1+4*e,-a},a1,false);
-        Point* p003 = fluid1 -> addPoint({b, -a},a1,false);
+        Point* p003 = fluid1 -> addPoint({b, -a},a10,false);
         Point* p004 = fluid1 -> addPoint({  -a,-5},a1,false);
         Point* p005 = fluid1 -> addPoint({-2-e,-5},a1/as,false);
         Point* p006 = fluid1 -> addPoint({ 1+4*e,-5},a1/as,false);
-        Point* p007 = fluid1 -> addPoint({   b,-5},a1,false);
+        Point* p007 = fluid1 -> addPoint({   b,-5},a10,false);
         Point* p008 = fluid1 -> addPoint({  -a, 5},a1,false);
         Point* p009 = fluid1 -> addPoint({-2-e, 5},a1/as,false);
         Point* p010 = fluid1 -> addPoint({ 1+4*e, 5},a1/as,false);
-        Point* p011 = fluid1 -> addPoint({   b, 5},a1,false);
+        Point* p011 = fluid1 -> addPoint({   b, 5},a10,false);
         Point* p012 = fluid1 -> addPoint({  -a,a},a1,false);
         Point* p013 = fluid1 -> addPoint({-2-e,a},a1,false);
         Point* p014 = fluid1 -> addPoint({ 1+4*e,a},a1,false);
-        Point* p015 = fluid1 -> addPoint({   b,a},a1,false);
+        Point* p015 = fluid1 -> addPoint({   b,a},a10,false);
         
 
         Line* l001 = fluid1 -> addLine({p000,p001});
