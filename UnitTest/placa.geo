@@ -1,5 +1,5 @@
 // PLACA
-N = 8;
+N = 1;
 
 // PONTOS
 Point(1) = {0, 0, 0, 1.0/N};
@@ -14,10 +14,13 @@ Line(3) = {3, 4};
 Line(4) = {4, 1};
 
 // PHYSICAL GROUPS
-Physical Curve("linhas", 5) = {3, 4, 2, 1};
 Curve Loop(1) = {4, 1, 2, 3};
 Plane Surface(1) = {1};
 Physical Surface("superficie", 6) = {1};
+Physical Curve("linha_1", 9) = {1};
+Physical Curve("linha_2", 10) = {2};
+Physical Curve("linha_3", 11) = {3};
+Physical Curve("linha_4", 12) = {4};
 
 // OUTROS
 Transfinite Curve {3, 4, 2, 1} = N + 1 Using Progression 1;

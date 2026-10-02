@@ -50,10 +50,22 @@ void SolveProblem2D(GeoMesh *gmesh, int order){
     val2.setZero();
     
     // Homogeneous Dirichlet
-    L2Projection * matbc1 = new L2Projection(5,1,BoundaryConditionType::kDirichlet,val1,val2);
+    L2Projection * matbc1 = new L2Projection(9,1,BoundaryConditionType::kDirichlet,val1,val2);
     matbc1->SetExactSolution(exactSol2D);
 
+    L2Projection * matbc2 = new L2Projection(10,1,BoundaryConditionType::kDirichlet,val1,val2);
+    matbc2->SetExactSolution(exactSol2D);
+
+    L2Projection * matbc3 = new L2Projection(11,1,BoundaryConditionType::kDirichlet,val1,val2);
+    matbc3->SetExactSolution(exactSol2D);
+
+    L2Projection * matbc4 = new L2Projection(12,1,BoundaryConditionType::kDirichlet,val1,val2);
+    matbc4->SetExactSolution(exactSol2D);
+
     cmesh->InsertMaterial(matbc1);
+    cmesh->InsertMaterial(matbc2);
+    cmesh->InsertMaterial(matbc3);
+    cmesh->InsertMaterial(matbc4);
  
     cmesh->AutoBuild();
     cmesh->Print("cmesh.txt");
