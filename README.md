@@ -1,7 +1,5 @@
 # Introduction
-The code was primarily developed by Prof. Jeferson W. D. Fernandes at the Federal University of Minas Gerais (UFMG), in collaboration with researchers and members of PROPEES (Structural Engineering Graduate Program).
-
-Disclaimer: Parts of the code are inspired by or derived from the NeoPZ project (https://github.com/labmec/neopz).
+The code was primarily developed by Prof. Jeferson W. D. Fernandes at the Federal University of Minas Gerais (UFMG), in collaboration with researchers and members of PROPEES (Structural Engineering Graduate Program). Parts of the code are inspired by or derived from the NeoPZ project (https://github.com/labmec/neopz).
 
 
 [![Run Unit Tests](https://github.com/jefersondossa/FSArl/actions/workflows/runUnitTests.yml/badge.svg)](https://github.com/jefersondossa/FSArl/actions/workflows/runUnitTests.yml)
