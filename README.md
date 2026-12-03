@@ -1,7 +1,8 @@
 # Introduction
-Code developed by Prof. Jeferson W. D. Fernandes
+Code mainly developed by Prof. Jeferson W. D. Fernandes at UFMG (Federal University of Minas Gerais) and its laboratory collaborators. 
 
-OMEGA - Object-oriented tool for Multi-physics Engineering Analyses
+Disclaimer: Parts of the code are inspired or based in the NeoPZ project (https://github.com/labmec/neopz) 
+
 
 [![Run Unit Tests](https://github.com/jefersondossa/FSArl/actions/workflows/runUnitTests.yml/badge.svg)](https://github.com/jefersondossa/FSArl/actions/workflows/runUnitTests.yml)
 
