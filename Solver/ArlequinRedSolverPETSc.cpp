@@ -130,7 +130,7 @@ void ArlequinRedSolverPETSc::Solve(){
     VecScale(aF1, mone);
 
     MatMultAdd(pmat->L0T(), aF0, aG, aG);
-    MatMultAdd(pmat->L1T(), aF1, pmat->G(), aG);
+    MatMultAdd(pmat->L1T(), aF1, aG, aG);
 
     //Create Lambda solver
     KSPCreate(PETSC_COMM_WORLD,&kspLambda);

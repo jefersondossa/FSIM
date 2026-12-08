@@ -416,7 +416,7 @@ void GeoElementT<geoshape>::ComputeCurrentJacobian(IntPointData &data, Element* 
             data.fA1(i, 1) = data.fAxes1(i, 1);
             data.fA1(i, 2) = data.fAxes1(i, 2);
         }
-
+        data.fJacA1 = 0.;
         data.fJacA1 -= data.fA1(0, 2) * data.fA1(1, 1) * data.fA1(2, 0); //- a02 a11 a20
         data.fJacA1 += data.fA1(0, 1) * data.fA1(1, 2) * data.fA1(2, 0); //+ a01 a12 a20
         data.fJacA1 += data.fA1(0, 2) * data.fA1(1, 0) * data.fA1(2, 1); //+ a02 a10 a21
@@ -431,6 +431,7 @@ void GeoElementT<geoshape>::ComputeCurrentJacobian(IntPointData &data, Element* 
         // axes(1, 1) = 1.0;
         // axes(2, 2) = 1.0;
     }
+    break;
     
     default:
         std::cout << "Please implement me";

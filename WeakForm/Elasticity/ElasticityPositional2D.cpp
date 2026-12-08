@@ -327,6 +327,7 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
 
 
     VecDouble forcingF(fDimension);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (fForceFunction) fForceFunction(x_,forcingF);
 

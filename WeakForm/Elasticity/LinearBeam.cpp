@@ -44,6 +44,7 @@ void LinearBeam::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs)
     REAL WJ = data.fWeight * data.fJacA0;
     auto force = fForceFunction;
     VecDouble forcingF(fDimension);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
 

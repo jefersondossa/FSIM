@@ -37,6 +37,7 @@ void Poisson::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
     REAL WJ = data.fWeight * data.fJacA0  * data.fWeightFunction[index];
 
     VecDouble forcingF(1);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
 
@@ -55,9 +56,7 @@ void Poisson::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 };
 
 void Poisson::ComputeError(IntPointData &data, VecDouble &errors){
-
-    errors.setZero();
-
+    
     VecDouble uExact(1);
     MatrixDouble DuExact(3,1);
     VecDouble x_ = data.fX;

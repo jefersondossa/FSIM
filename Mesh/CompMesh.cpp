@@ -1078,3 +1078,10 @@ void CompMesh::BuildElements(){
 
     }
 }
+
+void CompMesh::ClearGraphMesh(){
+    if (fGraphMesh){
+        delete fGraphMesh;
+        fGraphMesh = nullptr;
+    }
+}

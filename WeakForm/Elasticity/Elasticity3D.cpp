@@ -20,9 +20,9 @@ Elasticity3D::Elasticity3D(int matid, REAL young, REAL poisson) : WeakForm() {
     fConstitutiveMatrix(2,0) = k * fPoissonRatio;
     fConstitutiveMatrix(2,1) = k * fPoissonRatio;
     fConstitutiveMatrix(2,2) = k * (1. - fPoissonRatio);
-    fConstitutiveMatrix(3,3) = fYoungModulus / (1. + fPoissonRatio);
-    fConstitutiveMatrix(4,4) = fYoungModulus / (1. + fPoissonRatio);
-    fConstitutiveMatrix(5,5) = fYoungModulus / (1. + fPoissonRatio);
+    fConstitutiveMatrix(3,3) = fYoungModulus / (2.*(1. + fPoissonRatio));
+    fConstitutiveMatrix(4,4) = fYoungModulus / (2.*(1. + fPoissonRatio));
+    fConstitutiveMatrix(5,5) = fYoungModulus / (2.*(1. + fPoissonRatio));
 };
 
 

@@ -137,12 +137,7 @@ public:
     /// @return graphycal mesh 
     GraphMesh* GetGraphMesh();
     GraphMesh* GetGraphMesh(std::set<int> &elsToPrint);
-    void ClearGraphMesh(){
-        if (fGraphMesh){
-            delete fGraphMesh;
-            fGraphMesh = nullptr;
-        }
-    }
+    void ClearGraphMesh();
 
     void Integrate(std::set<int> &matIds, std::vector<std::string> &varNames, std::map<std::string,VecDouble> &result);
 

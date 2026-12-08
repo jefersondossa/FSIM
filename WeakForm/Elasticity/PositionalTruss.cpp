@@ -129,6 +129,7 @@ void PositionalTruss::Solution(IntPointData &data, int var, VecDouble &Sol) {
     };
 
     VecDouble forcingF(fDimension);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (fForceFunction) fForceFunction(x_,forcingF);
 

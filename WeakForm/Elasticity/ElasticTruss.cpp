@@ -54,6 +54,7 @@ void ElasticTruss::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     auto force = fForceFunction;
     VecDouble forcingF(fDimension);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
     

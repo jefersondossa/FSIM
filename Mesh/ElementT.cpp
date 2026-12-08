@@ -22,8 +22,8 @@ ElementT<compshape>::ElementT(int index, GeoElement* gel, CompMesh* mesh, WeakFo
     int increase = 0;
     if(wf->GetExactSolution()) increase = 2;
 
-    fIntRule.SetOrder(2*(this->fMesh->GetDefaultOrder()-1)+increase);
-    // fIntRule.SetOrder(2);
+    int p = fMesh->GetDefaultOrder();
+    fIntRule.SetOrder(std::max(2*p, 2) + increase);
 
     fIntegData.fWeightFunction.resize(fIntRule.NPoints());
     fIntegData.fDistFunction.resize(fIntRule.NPoints());

@@ -214,10 +214,11 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     if (RES > tol){
         fApex = false;
         int iter = 0;
+        REAL dGamma = 0.;
         while (iter < maxiter){
             REAL DENOM = -fShearModulus-fBulkModulus*fEtaBar*fEta-fXi*fXi*fHardening;
             REAL DDGAMA = -PHI/DENOM;
-            REAL dGamma = dGamma + DDGAMA;
+            dGamma += DDGAMA;
             EPBAR = EPBARN + fXi*dGamma;
             fUniaxialYield(EPBAR,fCohesion,fHardening);
             REAL SQRJ2 = SQRJ2T - fShearModulus*dGamma;
@@ -260,6 +261,7 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
 
                 }
             }
+            iter++;
         }
     }
 

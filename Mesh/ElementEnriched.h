@@ -79,6 +79,7 @@ public:
 
     REAL getJacobian()override{
         fLocalElement->getJacobian();
+        return fLocalElement->getJacobian();
     };
 
     void interpolateSolution(int &index, VecDouble &u_) override{

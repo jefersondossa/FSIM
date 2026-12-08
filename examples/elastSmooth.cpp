@@ -43,25 +43,25 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU)
 
     const REAL E = YoungModulus;
 
-    // u[0] = cos(M_PI*x)*sin(2*M_PI*y);
-    // u[1] = cos(M_PI*y)*sin(M_PI*x);
+    u[0] = cos(M_PI*x)*sin(2*M_PI*y);
+    u[1] = cos(M_PI*y)*sin(M_PI*x);
 
-    // // Gradient of displacement
+    // Gradient of displacement
 
-    // gradU(0,0) = -M_PI*sin(M_PI*x)*sin(2*M_PI*y);
-    // gradU(0,1) = 2*M_PI*cos(M_PI*x)*cos(2*M_PI*y);
+    gradU(0,0) = -M_PI*sin(M_PI*x)*sin(2*M_PI*y);
+    gradU(0,1) = 2*M_PI*cos(M_PI*x)*cos(2*M_PI*y);
 
-    // gradU(1,0) = M_PI*cos(M_PI*x)*cos(M_PI*y);
-    // gradU(1,1) = -M_PI*sin(M_PI*x)*sin(M_PI*y);
+    gradU(1,0) = M_PI*cos(M_PI*x)*cos(M_PI*y);
+    gradU(1,1) = -M_PI*sin(M_PI*x)*sin(M_PI*y);
 
-    //Homogeneous BC
-    u[0] = sin(M_PI*x)*sin(2*M_PI*y);
-    u[1] = sin(2*M_PI*x)*sin(M_PI*y);
+    // //Homogeneous BC
+    // u[0] = sin(M_PI*x)*sin(2*M_PI*y);
+    // u[1] = sin(2*M_PI*x)*sin(M_PI*y);
 
-    gradU(0,0) =   M_PI*cos(M_PI*x)*sin(2*M_PI*y);
-    gradU(0,1) = 2*M_PI*sin(M_PI*x)*cos(2*M_PI*y);
-    gradU(1,0) = 2*M_PI*cos(2*M_PI*x)*sin(M_PI*y);
-    gradU(1,1) =   M_PI*sin(2*M_PI*x)*cos(M_PI*y);
+    // gradU(0,0) =   M_PI*cos(M_PI*x)*sin(2*M_PI*y);
+    // gradU(0,1) = 2*M_PI*sin(M_PI*x)*cos(2*M_PI*y);
+    // gradU(1,0) = 2*M_PI*cos(2*M_PI*x)*sin(M_PI*y);
+    // gradU(1,1) =   M_PI*sin(2*M_PI*x)*cos(M_PI*y);
 };
 
 auto forcingFunction = [](const VecDouble &coord, VecDouble &force)
@@ -76,16 +76,16 @@ auto forcingFunction = [](const VecDouble &coord, VecDouble &force)
     const REAL mu = E/(2.0*(1.0+nu));
 
     double pi = M_PI;
-    // force[0] = pi*pi*cos(pi*x)*((6.0*mu + lambda)*sin(2.0*pi*y) + (lambda + mu)*sin(pi*y));
-    // force[1] = pi*pi*sin(pi*x)*((3.0*mu + lambda)*cos(pi*y) + (2.*lambda + 2.*mu)*cos(2*pi*y));
+    force[0] = pi*pi*cos(pi*x)*((6.0*mu + lambda)*sin(2.0*pi*y) + (lambda + mu)*sin(pi*y));
+    force[1] = pi*pi*sin(pi*x)*((3.0*mu + lambda)*cos(pi*y) + (2.*lambda + 2.*mu)*cos(2*pi*y));
 
-    //Homogeneous BC
-    const REAL pi2 = M_PI*M_PI;
+    // //Homogeneous BC
+    // const REAL pi2 = M_PI*M_PI;
 
-    force[0] = pi2*((lambda+6.0*mu)*sin(M_PI*x)*sin(2*M_PI*y)
-                    - 2.0*(lambda+mu)*cos(2*M_PI*x)*cos(M_PI*y));
-    force[1] = pi2*((lambda+6.0*mu)*sin(2*M_PI*x)*sin(M_PI*y)
-                    - 2.0*(lambda+mu)*cos(M_PI*x)*cos(2*M_PI*y));
+    // force[0] = pi2*((lambda+6.0*mu)*sin(M_PI*x)*sin(2*M_PI*y)
+    //                 - 2.0*(lambda+mu)*cos(2*M_PI*x)*cos(M_PI*y));
+    // force[1] = pi2*((lambda+6.0*mu)*sin(2*M_PI*x)*sin(M_PI*y)
+    //                 - 2.0*(lambda+mu)*cos(M_PI*x)*cos(2*M_PI*y));
 };
 
 auto exactSolb1 = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
@@ -598,7 +598,7 @@ int main(int argc, char **args)
     std::cout << std::scientific
               << std::setprecision(6);
 
-    std::cout << "N\t h\t\t Rate0\t\t Rate1\t\t Rate2\t\t Rate3\n";
+    std::cout << "N\th\t\t|u|_L2\t\t|p|_L2\t\t|u|_H1\t\t|div u|_L2\n";
 
     for (const auto &r : results) {
 

@@ -671,11 +671,13 @@ void GmshTools::Read4(GeoMesh &gmesh, const std::string &file_name){
             {
                 std::cout << "Read mesh elements = " << gmesh.NElements() << std::endl;
             }
+            gmesh.SetNumElements(elcount);
             continue;
         } // Elements
-
+        
     }
 
+    
     gmesh.SetDimension(max_dimension);
     // gmesh.BuildConnectivity();
 }

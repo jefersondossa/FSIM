@@ -96,7 +96,7 @@ void ArlequinMatRedPETSc::AddValueMatrix(int &row, int &col, REAL &val) {
         return;
     } else if (row > fDim0-1 && row < fDim0+fDim1 && col > fDim0-1 && col < fDim0+fDim1){ // Belongs to K1
         PetscInt posrow = (row-fDim0);
-        PetscInt poscol = (col-fDim1);
+        PetscInt poscol = (col-fDim0);
         MatSetValues(fK1,1,&posrow,1,&poscol,&val,ADD_VALUES);
         return;
     } else if (row > fDim0-1 && row < fDim0+fDim1 && col > fDim0+fDim1-1){ // Belongs to L1

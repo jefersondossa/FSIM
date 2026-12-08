@@ -117,37 +117,46 @@ void Elasticity2D::ComputeError(IntPointData &data, VecDouble &errors){
     VecDouble x_ = data.fX;
     fExactSol(x_,uExact,DuExact);
 
+    REAL WJ = data.fWeight*data.fJacA0;
+
     //L2 displacement
     errors[0] += ((uExact[0]-data.fSol[0])*(uExact[0]-data.fSol[0]) + 
                   (uExact[1]-data.fSol[1])*(uExact[1]-data.fSol[1]))
-                  * data.fWeight * data.fJacA0 ;
+                  * WJ;
 
     VecDouble exactStrain(3);
     exactStrain(0) = DuExact(0,0);
     exactStrain(1) = DuExact(1,1);
-    exactStrain(2) = 0.5 * (DuExact(1,0) + DuExact(0,1));
+    exactStrain(2) = (DuExact(1,0) + DuExact(0,1));
     auto exactStress = fConstitutiveMatrix * exactStrain;
 
     VecDouble StrainMEF(3);
     StrainMEF(0) = data.fDSolDx(0,0);
     StrainMEF(1) = data.fDSolDx(1,1);
-    StrainMEF(2) = 0.5 * (data.fDSolDx(1,0) + data.fDSolDx(0,1));
+    StrainMEF(2) = (data.fDSolDx(1,0) + data.fDSolDx(0,1));
     auto StressMEF = fConstitutiveMatrix * StrainMEF;
+
+    VecDouble dStrain = StrainMEF - exactStrain;            // (dex, dey, dgxy)
+    VecDouble dStress = fConstitutiveMatrix * dStrain;      // (sigx, sigy, sigxy)
+
+
 
     REAL sigx = StressMEF[0] - exactStress[0];
     REAL sigy = StressMEF[1] - exactStress[1];
     REAL sigxy = StressMEF[2] - exactStress[2];
 
     // Energy norm
-    errors[1] = (sigx*(StrainMEF[0]-exactStrain[0])+sigy*(StrainMEF[1]-exactStrain[1])+2.*sigxy*(StrainMEF[2]-exactStrain[2]));
+    errors[1] += dStress.dot(dStrain)*WJ;
 	
 	// erro em norma L2 em tensoes
-    errors[2] = sigx*sigx + sigy*sigy + 2.*sigxy*sigxy;
-    
-	// erro estimado na norma H1
-    REAL SemiH1 =0.;
-    for(int i = 0; i < 2; i++) for(int j = 0; j < 2; j++) SemiH1 += (data.fDSolDx(i,j) - DuExact(i,j)) * (data.fDSolDx(i,j) - DuExact(i,j));
-	errors[3] = SemiH1;
+    errors[2] += (dStress[0]*dStress[0] + dStress[1]*dStress[1]
+                  + 2.*dStress[2]*dStress[2]) * WJ;
+
+    // H1 seminorm
+    REAL SemiH1 = 0.;
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++)
+        SemiH1 += (data.fDSolDx(i,j) - DuExact(i,j)) * (data.fDSolDx(i,j) - DuExact(i,j));
+    errors[3] += SemiH1 * WJ;
 }
 
 int Elasticity2D::VariableIndex(const std::string &name) const{

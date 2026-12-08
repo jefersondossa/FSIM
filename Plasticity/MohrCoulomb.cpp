@@ -71,7 +71,7 @@ REAL MohrCoulomb::YieldFunction(int &index, IntPointData &data, Tensor3D &Stress
 
 REAL MohrCoulomb::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stress){
     //Newton-Raphson to find plastic multiplier
-
+    PanicButton();
     // fEtaBar criasdo no .h
     REAL dGamma;
     return dGamma;
