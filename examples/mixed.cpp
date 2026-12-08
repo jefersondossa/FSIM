@@ -23,7 +23,7 @@ int main(int argc, char **args) {
     GmshTools::Read(*gmesh,"../hierarquic2d.msh");
     gmesh->Print("gmesh.txt");
 
-    //Create displacement mesh
+    //Create displacement mesh  
     CompMesh* cmeshdisp = CreateDisplacementMesh(gmesh);
     
     //Create pressure mesh 

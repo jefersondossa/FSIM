@@ -794,7 +794,7 @@ void SolveGlobalProblem(CompMesh *cmeshG){
 
     anG.Run();
     //anG.PrintGlobalMatrix();
-    anG.PrintSolution();
+    // anG.PrintSolution();
     //anG.PrintGlobalRhs();
 
     //VecDouble errors(4);
@@ -853,7 +853,7 @@ void SolveLocalProblem(CompMesh *cmeshL){
     anL.Run();
     // anL.PrintGlobalMatrix();
     // anL.PrintGlobalRhs();
-    anL.PrintSolution();
+    // anL.PrintSolution();
 
     std::vector<std::string> ScalarNames, VectorNames;
     ScalarNames = {"SigmaX","SigmaY","TauXY"};
@@ -888,7 +888,7 @@ void SolveEnrichedProblem(CompMesh *cmeshG){
     anE.Run();
     // anE.PrintGlobalMatrix();
     // anE.PrintGlobalRhs();
-    anE.PrintSolution();
+    // anE.PrintSolution();
     
     EigenSpMatrix *spMat = dynamic_cast<EigenSpMatrix *>(anE.GlobalMatrix());
     if (!spMat) {

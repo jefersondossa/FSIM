@@ -13,14 +13,23 @@ MixedCompMesh* CreateMixedMesh(std::vector<CompMesh *> &meshvector);
 
 // Defines the problem dimension
 const int dimension = 2;
+const REAL ModElasticity = 1.;
+const REAL PoissonRatio = 0.3;
 
-auto forcingFunction = [](const VecDouble &coord, VecDouble &force){
+auto forcingFunction1 = [](const VecDouble &coord, VecDouble &force){
     const auto &x=coord[0];
     const auto &y=coord[1];
-    // force[0] = -0.5+1.0*y;
-    force[0] = -0.5+1.0*y;
-};
 
+    force[0] = 24*y - 120;
+    force[1] = 0;
+};
+auto forcingFunction2 = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+
+    force[0] = -24*y + 120;
+    force[1] = 0;
+};
 auto forcingFunctionAB = [](const VecDouble &coord, VecDouble &force){
     const auto &x=coord[0];
     const auto &y=coord[1];
@@ -125,12 +134,54 @@ auto forcingFunctionFA = [](const VecDouble &coord, VecDouble &force){
     force = stress * n;
 };
 
+auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+
+    REAL E = 1.e7;
+
+    u[0] = (1/E) * (24*x*y - 120*x);
+    u[1] = (1/E) * (-12*x*x - 3.6*y*y + 36*y);
+
+};
+
+auto exactSolSing = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+
+    REAL A = 1.0;
+    REAL Q = 0.543075579;
+    REAL lambda = 0.544483737;
+    REAL r = sqrt(x*x + y*y);
+    REAL theta = atan2(y, x);
+    // if (theta<0) theta+=2*M_PI;
+
+    REAL kappa = 3 - 4*PoissonRatio;
+    REAL G = ModElasticity / (2*(1+PoissonRatio));
+
+    u[0] = (A/(2*G)) * pow(r, lambda) * ((kappa - Q * (lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    u[1] = (A/(2*G)) * pow(r, lambda) * ((kappa + Q * (lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
+    
+    //We need the derivatives with respect to x and y.
+    REAL dUxdr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa - Q*(lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*cos(lambda*theta) + lambda*cos((lambda-2)*theta));
+
+    REAL dUxdtheta = (A/(2*G)) * pow(r, lambda) * (-(kappa - Q*(lambda+1)) * lambda * sin(lambda*theta) + lambda * (lambda-2) * sin((lambda-2)*theta));
+    REAL dUydtheta = (A/(2*G)) * pow(r, lambda) * ((kappa + Q*(lambda+1)) * lambda * cos(lambda*theta) + lambda * (lambda-2) * cos((lambda-2)*theta));
+
+    gradU(0,0) = dUxdr*(x/r) + dUxdtheta*(-y/pow(r, 2));
+    gradU(0,1) = dUxdr*(y/r) + dUxdtheta*(x/pow(r, 2));
+    gradU(1,0) = dUydr*(x/r) + dUydtheta*(-y/pow(r, 2));
+    gradU(1,1) = dUydr*(y/r) + dUxdtheta*(x/pow(r, 2));
+};
+
 void SolveProblem(CompMesh *cmesh);
 
 int main(int argc, char **args) {   
     //Geometric Mesh
     GeoMesh * gmesh = new GeoMesh();
-    GmshTools::Read(*gmesh,"../chapaLRef4.msh");
+    GmshTools::Read(*gmesh,"../../chapaLRef1.msh");
+    // GmshTools::Read(*gmesh,"../chapaLRef4.msh");
     gmesh->Print("gmesh.txt");
 
     //Create displacement mesh
@@ -176,13 +227,15 @@ void SolveProblem(CompMesh *cmesh){
     std::cout << std::fixed << std::setprecision(10) << "Strain Energy 2: "<< strainEnergy2 << std::endl;
 
     std::vector<std::string> ScalarNames, VectorNames;
-    ScalarNames = {"Pressure"};
-    VectorNames = {"Displacement"};
+    ScalarNames = {"Pressure","ExactPressure"};
+    VectorNames = {"Displacement", "ExactDisplacement"};
 
     VTUGenerator::PrintResults(cmesh,"mixed",ScalarNames,VectorNames);
 
-    // VecDouble errors;
-    // an.PostProcessError(errors);
+    VecDouble errors(4);
+    errors.setZero();
+
+    an.PostProcessError(errors);
 }
 
 CompMesh* CreateDisplacementMesh(GeoMesh *gmesh){
@@ -204,12 +257,11 @@ CompMesh* CreateDisplacementMesh(GeoMesh *gmesh){
     val2.setZero();
     val3.setZero();
     
-    val2[0] = 1.0;
-    L2Projection * matbc1 = new L2Projection(2,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    // val2[0] = 1.0;
+    L2Projection * matbc1 = new L2Projection(2,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
     val2.setZero();
     val2[1] = 1.0;
     L2Projection * matbc2 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
-    
     L2Projection * matbc3 = new L2Projection(4,dimension-1,BoundaryConditionType::kNeumann,val1,val3);
     matbc3->SetForcingFunction(forcingFunctionAB);
     L2Projection * matbc4 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val3);
@@ -271,7 +323,8 @@ MixedCompMesh* CreateMixedMesh(std::vector<CompMesh *> &meshvector){
 
     MixedCompMesh* cmesh = new MixedCompMesh(meshvector);
 
-    MixedElasticity * mat = new MixedElasticity(1, 2, 1.0, 0.49999);
+    MixedElasticity * mat = new MixedElasticity(1, 2, ModElasticity, PoissonRatio);
+    mat->SetExactSolution(exactSolSing);
     cmesh->InsertMaterial(mat);
 
     cmesh->AutoBuild();
