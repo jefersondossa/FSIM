@@ -141,13 +141,41 @@ void MixedElasticity::ComputeError(std::vector<IntPointData *> &data, VecDouble 
 
     VecDouble uExact(fDimension);
     MatrixDouble DuExact(fDimension,fDimension);
+    REAL pExact;
     VecDouble x_ = data[0]->fX;
-    fExactSol(x_,uExact,DuExact);
+    if (fExactSol){
+        fExactSol(x_,uExact,DuExact);
+    } else {
+        std::cout << "Provide an exact solution." << std::endl;
+        PanicButton();
+    }
+    // p = K \div \cdot u, K=bulkModulus
+    pExact = fBulkModulus * (DuExact(0,0)+DuExact(1,1));
+    REAL WJ = data[0]->fWeight * data[0]->fJacA0;
 
-    // //L2 displacement
-    // errors[0] += ((uExact[0]-data.fSol[0])*(uExact[0]-data.fSol[0]) + 
-    //               (uExact[1]-data.fSol[1])*(uExact[1]-data.fSol[1]))
-    //               * data.fWeight * data.fJacA0 ;
+
+    //L2 displacement
+    errors[0] += ((uExact[0]-data[0]->fSol[0])*(uExact[0]-data[0]->fSol[0]) + 
+                  (uExact[1]-data[0]->fSol[1])*(uExact[1]-data[0]->fSol[1]))
+                  * WJ ;
+
+    //L2 Pressure
+    errors[1] += ((pExact-data[1]->fSol[0])*(pExact-data[1]->fSol[0])) * WJ;
+
+    const REAL divEx = DuExact(0,0) + DuExact(1,1);
+
+    // H1 (semi-norma) de u
+    REAL semiH1 = 0.;
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++) {
+            REAL d = data[0]->fDSolDx(i,j) - DuExact(i,j);
+            semiH1 += d*d;
+        }
+    errors[2] += semiH1 * WJ;
+
+    // div(u)
+    REAL dDiv = (data[0]->fDSolDx(0,0) + data[0]->fDSolDx(1,1)) - divEx;
+    errors[3] += dDiv*dDiv * WJ;
 
     // VecDouble exactStrain(3);
     // exactStrain(0) = DuExact(0,0);
@@ -200,7 +228,7 @@ int MixedElasticity::VariableIndex(const std::string &name) const{
     if(!strcmp("DeltaStrain",name.c_str()))      return 19;
     if(!strcmp("Pressure",name.c_str()))         return 20;
     if(!strcmp("J2",name.c_str()))               return 21;
-    if(!strcmp("Compliance",name.c_str()))       return 22;
+    if(!strcmp("ExactPressure",name.c_str()))           return 22;
 
     // std::cout << "Post Process variable not implemented \n";
     // PanicButton();
@@ -501,16 +529,10 @@ void MixedElasticity::Solution(std::vector<IntPointData *> &data, int var, VecDo
         return;
     };
 
-    //Compliance
+    //ExactP
     if (var == 22){
-        // if(!data.fStiffnessMatrix.has_value()){
-        //     Sol[0] = std::numeric_limits<float>::max();
-        //     PanicButton();
-        //     return;
-        // }
-        // const auto compliance = data.fSolNodes.transpose() * (*data.fStiffnessMatrix) * data.fSolNodes;
-        // Sol[0] = compliance(0, 0);
-        // return;
+        Sol[0] =  fBulkModulus * (gradDisp(0,0)+gradDisp(1,1));;
+        return;
     }
 };
 

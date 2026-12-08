@@ -18,6 +18,9 @@
 
 // Defines the problem dimension
 const int dimension = 2;
+const REAL ModElasticity = 1.;
+const REAL PoissonRatio = 0.3;
+
 auto forcingFunction1 = [](const VecDouble &coord, VecDouble &force){
     const auto &x=coord[0];
     const auto &y=coord[1];
@@ -147,12 +150,40 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
 
 };
 
+auto exactSolSing = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+
+    REAL A = 1.0;
+    REAL Q = 0.543075579;
+    REAL lambda = 0.544483737;
+    REAL r = sqrt(x*x + y*y);
+    REAL theta = atan2(y, x);
+    // if (theta<0) theta+=2*M_PI;
+
+    REAL kappa = 3 - 4*PoissonRatio;
+    REAL G = ModElasticity / (2*(1+PoissonRatio));
+
+    u[0] = (A/(2*G)) * pow(r, lambda) * ((kappa - Q * (lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    u[1] = (A/(2*G)) * pow(r, lambda) * ((kappa + Q * (lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
+    
+    REAL dUxdr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa - Q*(lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*cos(lambda*theta) + lambda*cos((lambda-2)*theta));
+
+    REAL dUxdtheta = (A/(2*G)) * pow(r, lambda) * (-(kappa - Q*(lambda+1)) * lambda * sin(lambda*theta) + lambda * (lambda-2) * sin((lambda-2)*theta));
+    REAL dUydtheta = (A/(2*G)) * pow(r, lambda) * ((kappa + Q*(lambda+1)) * lambda * cos(lambda*theta) + lambda * (lambda-2) * cos((lambda-2)*theta));
+
+    gradU(0,0) = dUxdr*(x/r) + dUxdtheta*(-y/pow(r, 2));
+    gradU(0,1) = dUxdr*(y/r) + dUxdtheta*(x/pow(r, 2));
+    gradU(1,0) = dUydr*(x/r) + dUydtheta*(-y/pow(r, 2));
+    gradU(1,1) = dUydr*(y/r) + dUxdtheta*(x/pow(r, 2));
+};
+
+
 void CreateModel(CompMesh *cmesh);
 // void CreateModel2(CompMesh *cmesh);
 void SolveProblem(CompMesh *cmesh);
 
-REAL ModElasticity = 1.;
-REAL PoissonRatio = 0.3;
 
 int main(int argc, char **args) { 
 
@@ -163,7 +194,7 @@ int main(int argc, char **args) {
 
     //Create Model
     GeoMesh *gmesh = new GeoMesh();
-    GmshTools::Read(*gmesh,"../chapaLRef1.msh");
+    GmshTools::Read(*gmesh,"../../chapaLRef1.msh");
     CompMesh *cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
     CreateModel(cmesh);
     cmesh->Print("cmesh.txt");
@@ -208,7 +239,7 @@ int main(int argc, char **args) {
 void CreateModel(CompMesh *cmesh){
 
     Elasticity2D *matelasticity = new Elasticity2D(1, ModElasticity, PoissonRatio, false, 1.0); //domínio global
-    //matelasticity->SetExactSolution(exactSol);
+    matelasticity->SetExactSolution(exactSolSing);
 
     cmesh->InsertMaterial(matelasticity);
     
@@ -219,21 +250,32 @@ void CreateModel(CompMesh *cmesh){
     val2.setZero();
 
     //Chapa L: apoio horizontal no pontos B e F, apoio vertical no ponto A
-    val2[0] = 1.0;
-    L2Projection * matbc1 = new L2Projection(2,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    // val2[0] = 1.0;
+    L2Projection * matbc1 = new L2Projection(2,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
     val2.setZero();
     val2[1] = 1.0;
     L2Projection * matbc2 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
-    
+    matbc2->SetExactSolution(exactSolSing);
+
     val2.setZero();
     L2Projection * matbc3 = new L2Projection(4,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
     matbc3->SetForcingFunction(forcingFunctionAB);
+    // matbc3->SetExactSolution(exactSolSing);
     L2Projection * matbc4 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
     matbc4->SetForcingFunction(forcingFunctionBC);
+    // matbc4->SetExactSolution(exactSolSing);
     L2Projection * matbc5 = new L2Projection(6,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
     matbc5->SetForcingFunction(forcingFunctionEF);
+    // matbc5->SetExactSolution(exactSolSing);
     L2Projection * matbc6 = new L2Projection(7,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
     matbc6->SetForcingFunction(forcingFunctionFA);
+    // matbc6->SetExactSolution(exactSolSing);
+
+
+
+
+
+
 
     //Chapa quadrada cisalhamento
     // val2[0] = 0.001;
@@ -285,8 +327,9 @@ void SolveProblem(CompMesh *cmesh){
     // an.PrintSolution();
     // an.PrintGlobalRhs();
 
-    //VecDouble errors(4);
-    //an.PostProcessError(errors);
+    VecDouble errors(4);
+    an.PostProcessError(errors);
+    
 
 #ifdef HAS_PETSC
     PETScMatrix *spMat = dynamic_cast<PETScMatrix *>(an.GlobalMatrix());

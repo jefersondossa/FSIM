@@ -147,7 +147,7 @@ void Elasticity2D::ComputeError(IntPointData &data, VecDouble &errors){
 	// erro estimado na norma H1
     REAL SemiH1 =0.;
     for(int i = 0; i < 2; i++) for(int j = 0; j < 2; j++) SemiH1 += (data.fDSolDx(i,j) - DuExact(i,j)) * (data.fDSolDx(i,j) - DuExact(i,j));
-	errors[3] = errors[0] + SemiH1;
+	errors[3] = SemiH1;
 }
 
 int Elasticity2D::VariableIndex(const std::string &name) const{

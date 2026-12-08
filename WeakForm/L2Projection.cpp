@@ -10,6 +10,9 @@ L2Projection::L2Projection(int matid, int dim, BoundaryConditionType bctype, Mat
     this->fType = WeakFormType::kL2Projection;
 };
 
+// o problema pode estar na integração do contorno. Os valores da solução no contorno nao estao exatamente iguais a 
+// solução exata.
+
 void L2Projection::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
     if (!data.fNeedsSol){
         data.fNeedsSol = true;
