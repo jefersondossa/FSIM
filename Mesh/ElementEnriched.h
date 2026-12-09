@@ -17,6 +17,8 @@
 #include "ElementT.h"
 #include "MixedCompMesh.h"
 
+class ElementMixed;
+
 /// Defines the fluid element object and all the element information
 class ElementEnriched : public Element{
 private:
@@ -64,6 +66,8 @@ public:
     void ComputeElContribution(std::vector<VecDouble> &Rhs) override{
         PanicButton();
     };
+
+    void ComputeError(VecDouble &errors) override;
 
     void ComputeSpatialDerivatives() override{
         fLocalElement->ComputeSpatialDerivatives();
@@ -222,6 +226,14 @@ public:
 
     void AccountForEnrichment(MatrixDouble &Stiffness, VecDouble &Rhs);
     void AccountForEnrichmentMixed(MatrixDouble &Stiffness, VecDouble &Rhs);
+
+private:
+    // Helpers of ComputeError (see ElementEnriched.cpp)
+    MatrixDouble GatherEnrichedDOFs(Element *globalDisp, int nstate);
+    static void SyncMixedSubElements(ElementMixed *mixed, IntPointData &data);
+    static void EnrichedDisplacement(IntPointData &gdisp, IntPointData &ldisp,
+                                     const MatrixDouble &aEnr,
+                                     VecDouble &uh, MatrixDouble &duh);
 
 };
 

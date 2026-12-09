@@ -914,8 +914,12 @@ void ElementT<compshape>::ComputeElContribution(std::vector<VecDouble> &rhsVecto
 template<class compshape>
 void ElementT<compshape>::ComputeError(VecDouble &errors){
 
+    // Global elements covered by enriched elements have their weak form removed:
+    // their contribution to the error comes from the ElementEnriched objects.
+    if (!fWeakForm) return;
+
 #ifdef DEBUG_BUILD
-    if (!fWeakForm || (fWeakForm->Dimension() != Mesh()->Dimension())) return;
+    if (fWeakForm->Dimension() != Mesh()->Dimension()) return;
     if (!fWeakForm->GetExactSolution()){
         std::cout << "Exact solution not set for material " << fWeakForm->Id() << std::endl;
         PanicButton();

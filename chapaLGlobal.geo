@@ -87,8 +87,8 @@ Plane Surface(12) = {12};
 // Physical groups
 Physical Surface("Dominio Global", 1) = {1, 2, 3, 4, 5, 6, 7, 8, 9};
 Physical Surface("Dominio Local", 2) = {10, 11, 12};
-Physical Point("Apoio horizontal", 3) = {5, 13};
-//Physical Point("Apoio fixo", 3) = {9};
+//Physical Point("Apoio horizontal", 3) = {5, 13};
+Physical Point("Apoio fixo", 3) = {9};
 Physical Point("Apoio vertical", 4) = {1};
 Physical Line("C. C. AB", 5) = {1, 2, 3, 4}; 
 Physical Line("C. C. BC", 6) = {5, 6}; 

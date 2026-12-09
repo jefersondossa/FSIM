@@ -276,10 +276,10 @@ void SolveProblem(CompMesh *cmesh, MeshResults &result, const std::string &outpu
 
     an.PostProcessError(errors);
 
-    result.error0 = sqrt(errors[0]);
-    result.error1 = sqrt(errors[1]);
-    result.error2 = sqrt(errors[2]);
-    result.error3 = sqrt(errors[3]);
+    result.error0 = errors[0];
+    result.error1 = errors[1];
+    result.error2 = errors[2];
+    result.error3 = errors[3];
 
     // Strain energy
 

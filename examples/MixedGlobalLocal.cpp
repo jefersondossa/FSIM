@@ -150,6 +150,48 @@ std::map<int, MatrixDouble> globalNodeCorrespondence;
 //Global connects to be enriched to the index of the new connect associated with the enriched degree of freedom
 std::map<int,int> enrichedConnects;
 
+// Exact solution of the L-shaped plate (mode I corner singularity).
+// Used by MixedElasticity::ComputeError (global, local and enriched models).
+auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+
+    REAL A = 1.0;
+    REAL Q = 0.543075579;
+    REAL lambda = 0.544483737;
+    REAL r = sqrt(x*x + y*y);
+    REAL theta = atan2(y, x);
+
+    REAL young = ModElasticity;
+    REAL nu = PoissonRatio;
+    REAL kappa = 3 - 4*nu;
+    REAL G = young / (2*(1+nu));
+
+    u[0] = (A/(2*G)) * pow(r, lambda) * ((kappa - Q * (lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    u[1] = (A/(2*G)) * pow(r, lambda) * ((kappa + Q * (lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
+
+    REAL dUxdr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa - Q*(lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
+    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
+
+    REAL dUxdtheta = (A/(2*G)) * pow(r, lambda) * (-(kappa - Q*(lambda+1)) * lambda * sin(lambda*theta) + lambda * (lambda-2) * sin((lambda-2)*theta));
+    REAL dUydtheta = (A/(2*G)) * pow(r, lambda) * ((kappa + Q*(lambda+1)) * lambda * cos(lambda*theta) + lambda * (lambda-2) * cos((lambda-2)*theta));
+
+    gradU(0,0) = dUxdr*(x/r) + dUxdtheta*(-y/pow(r, 2));
+    gradU(0,1) = dUxdr*(y/r) + dUxdtheta*(x/pow(r, 2));
+    gradU(1,0) = dUydr*(x/r) + dUydtheta*(-y/pow(r, 2));
+    gradU(1,1) = dUydr*(y/r) + dUydtheta*(x/pow(r, 2));
+};
+
+// Prints the error norms of one analysis (MixedElasticity::ComputeError order)
+void ReportErrors(LinearAnalysis &an, const std::string &name){
+    VecDouble errors(4);
+    an.PostProcessError(errors);
+    std::cout << name << " errors: L2(u) = " << errors[0]
+              << ", L2(p) = " << errors[1]
+              << ", H1semi(u) = " << errors[2]
+              << ", L2(div u) = " << errors[3] << std::endl;
+}
+
 int main(int argc, char **args) { 
 
     overlappingRegion = 2;
@@ -250,7 +292,7 @@ MixedCompMesh* CreateGlobalModel(GeoMesh *gmesh, std::vector<CompMesh *> &meshve
     meshvector[0]->InsertMaterial(matelasticityG2);
 
     //Chapa L 
-    enrichedConnects[8]=-1;
+    // enrichedConnects[8]=-1; // node D (fixed support): must not be enriched, otherwise the support is released by the enriched DOF
 
     enrichedConnects[42]=-1;
     enrichedConnects[114]=-1;
@@ -621,8 +663,16 @@ MixedCompMesh* CreateGlobalModel(GeoMesh *gmesh, std::vector<CompMesh *> &meshve
     matbcG3->SetForcingFunction(forcingFunction);*/
 
     //Chapa L: apoio horizontal no pontos B e F, apoio vertical no ponto A
-    val2[0] = 1.0;
-    L2Projection * matbcG1 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    // Chapa L: apoio horizontal nos pontos B e F, apoio vertical no ponto A
+    // (requires Physical Point("Apoio horizontal", 3) = {5, 13} in chapaLGlobal.geo)
+    // val2[0] = 1.0;
+    // L2Projection * matbcG1 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+
+    // Chapa L: apoio fixo no ponto D, apoio vertical no ponto A
+    // (Physical Point("Apoio fixo", 3) = {9} in chapaLGlobal.geo, same as mefgGlobalLocal.cpp)
+    // With the horizontal-support version above and a single point tagged 3, the
+    // rigid rotation is not restrained and the global stiffness matrix is singular.
+    L2Projection * matbcG1 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
     val2.setZero();
     val2[1] = 1.0;
     L2Projection * matbcG2 = new L2Projection(4,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
@@ -684,6 +734,8 @@ MixedCompMesh* CreateGlobalModel(GeoMesh *gmesh, std::vector<CompMesh *> &meshve
 
     MixedElasticity * mat1 = new MixedElasticity(1, 2, ModElasticity, PoissonRatio);
     MixedElasticity * mat2 = new MixedElasticity(2, 2, ModElasticity, PoissonRatio);
+    mat1->SetExactSolution(exactSol);
+    mat2->SetExactSolution(exactSol);
 
     cmesh->InsertMaterial(mat1);
     cmesh->InsertMaterial(mat2);
@@ -702,6 +754,7 @@ void SolveGlobalProblem(CompMesh *cmeshG){
     VectorNames = {"Displacement"};
 
     anG.Run();
+    ReportErrors(anG, "Global");
     // anG.PrintGlobalMatrix();
     // anG.PrintSolution();
     // anG.PrintGlobalRhs();
@@ -781,6 +834,7 @@ MixedCompMesh* CreateLocalModel(GeoMesh *gmesh, std::vector<CompMesh *> &meshvec
     MixedCompMesh* cmesh = new MixedCompMesh(meshvector);
 
     MixedElasticity * mat1 = new MixedElasticity(1, 2, ModElasticity, PoissonRatio);
+    mat1->SetExactSolution(exactSol);
     cmesh->InsertMaterial(mat1);
 
     cmesh->AutoBuild();
@@ -793,6 +847,7 @@ void SolveLocalProblem(CompMesh *cmeshL){
     LinearAnalysis anL(cmeshL,SolverType::ELDLt);
 
     anL.Run();
+    ReportErrors(anL, "Local");
     // anL.PrintGlobalMatrix();
     // anL.PrintGlobalRhs();
     // std::cout << "Local Solution: \n";
@@ -819,6 +874,7 @@ void SolveEnrichedProblem(CompMesh *cmeshG){
     LinearAnalysis anE(cmeshG,SolverType::ELU);
 
     anE.Run();
+    ReportErrors(anE, "Enriched");
     //anE.PrintGlobalMatrix();
     //anE.PrintGlobalRhs();
     //anE.PrintSolution();

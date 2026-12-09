@@ -59,7 +59,7 @@ public:
     virtual void ComputeStiffness(int &index, std::vector<MatrixDouble> &Stiffness){};
     virtual void ComputeResidual(int &index, VecDouble &Rhs){};
     virtual void ComputeResidual(int &index, std::vector<VecDouble> &Rhs){};
-    virtual void ComputeError(VecDouble &errors){};
+    virtual void ComputeError(VecDouble &errors) = 0;
     
     virtual REAL InterpolateVariable(VecDouble &nValues, int point) = 0;
 

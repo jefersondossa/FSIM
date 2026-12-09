@@ -167,7 +167,8 @@ void Analysis::PostProcessError(VecDouble &errorsTotal){
     for (int imesh = 0; imesh < fMeshVector.size()-isArlequin; imesh++){
         // Loop over the elements
         for (int jel = fMeshVector[imesh]->NElements(); jel--; ){
-
+            if (fMeshVector[imesh]->ElementVec()[jel] == nullptr) continue;
+            if (fMeshVector[imesh]->ElementVec()[jel]->Dimension() != fMeshVector[imesh]->Dimension()) continue;
             VecDouble errors(errorsProcess.size());
             errors.setZero();
 
@@ -188,9 +189,12 @@ void Analysis::PostProcessError(VecDouble &errorsTotal){
 #else
         if (errorsTotal.size()>0) errorsTotal = errorsProcess;
         if (errorsTotal.size()>0){
+            for (int k = 0; k < errorsTotal.size(); k++){
+                errorsTotal[k] = sqrt(errorsTotal[k]);
+            }
             std::cout << "\n\nERROR REPORT - MESHVECTOR[" << imesh << "]:\n" << std::scientific << std::setprecision(10);
             for (int k = 0; k < errorsTotal.size(); k++){
-                std::cout << "Errors[" << k << "] = " << sqrt(errorsTotal[k]) << "\n";
+                std::cout << "Errors[" << k << "] = " << errorsTotal[k] << "\n";
             }
         }
 #endif

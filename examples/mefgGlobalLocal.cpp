@@ -13,7 +13,32 @@
 #include "GlobalLocalEnrichment.h"
 #include "MEFGGlobalLocalTools.h"
 
-//Comentar erro ao debugar após incluir a weakform GlobalLocalEnrichment e o element ElementEnriched. 
+struct MeshResults
+{
+    int elements;
+    REAL h;
+
+    REAL error0;
+    REAL error1;
+    REAL error2;
+    REAL error3;
+
+    REAL rate0;
+    REAL rate1;
+    REAL rate2;
+    REAL rate3;
+};
+
+
+
+const int overlappingRegion = 2;
+const int overlappingNHDirichletBoundary = 2;
+const int overlappingNHNeumannBoundary = 4;
+const int globalLocalIterations = 2;
+const REAL globalLocalTolerance = 1e-4;
+const REAL ModElasticity = 1.;
+const REAL PoissonRatio = 0.3;//0.49999;
+
 
 // Defines the problem dimension
 const int dimension = 2;
@@ -127,6 +152,7 @@ auto forcingFunctionFA = [](const VecDouble &coord, VecDouble &force){
 
     force = stress * n;
 };
+
 auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
     const auto &x=coord[0];
     const auto &y=coord[1];
@@ -137,8 +163,8 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
     REAL r = sqrt(x*x + y*y);
     REAL theta = atan2(y, x);
 
-    REAL young = 1.0;
-    REAL nu = 0.3;
+    REAL young = ModElasticity;
+    REAL nu = PoissonRatio;
     REAL kappa = 3 - 4*nu;
     REAL G = young / (2*(1+nu));
 
@@ -146,7 +172,7 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
     u[1] = (A/(2*G)) * pow(r, lambda) * ((kappa + Q * (lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
     
     REAL dUxdr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa - Q*(lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
-    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*cos(lambda*theta) + lambda*cos((lambda-2)*theta));
+    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
 
     REAL dUxdtheta = (A/(2*G)) * pow(r, lambda) * (-(kappa - Q*(lambda+1)) * lambda * sin(lambda*theta) + lambda * (lambda-2) * sin((lambda-2)*theta));
     REAL dUydtheta = (A/(2*G)) * pow(r, lambda) * ((kappa + Q*(lambda+1)) * lambda * cos(lambda*theta) + lambda * (lambda-2) * cos((lambda-2)*theta));
@@ -154,26 +180,9 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
     gradU(0,0) = dUxdr*(x/r) + dUxdtheta*(-y/pow(r, 2));
     gradU(0,1) = dUxdr*(y/r) + dUxdtheta*(x/pow(r, 2));
     gradU(1,0) = dUydr*(x/r) + dUydtheta*(-y/pow(r, 2));
-    gradU(1,1) = dUydr*(y/r) + dUxdtheta*(x/pow(r, 2));
+    gradU(1,1) = dUydr*(y/r) + dUydtheta*(x/pow(r, 2));
 };
 
-void CreateGlobalModel(CompMesh *cmeshG);
-void SolveGlobalProblem(CompMesh *cmeshG);
-void CreateLocalModel(CompMesh *cmeshG, CompMesh *cmeshL);
-void SolveLocalProblem(CompMesh *cmeshL);
-void LocalToGlobalCorrespondence(CompMesh *cmeshG, CompMesh *cmeshL);
-void LocalToGlobalCorrespondenceBoundary(CompMesh *cmeshG, CompMesh *cmeshL);
-void CreateEnrichedModel(CompMesh *cmeshG, CompMesh *cmeshL);
-void SolveEnrichedProblem(CompMesh *cmeshG);
-bool CheckConvergence(int it);
-
-int overlappingRegion;
-int overlappingNHDirichletBoundary;
-int overlappingNHNeumannBoundary;
-int globalLocalIterations;
-REAL globalLocalTolerance;
-REAL ModElasticity = 1.;
-REAL PoissonRatio = 0.; //0.3;//0.49999;
 
 VecDouble previousSol;
 VecDouble currentSol;
@@ -184,83 +193,24 @@ std::map<int, MatrixDouble> globalNodeCorrespondence;
 //Global connects to be enriched to the index of the new connect associated with the enriched degree of freedom
 std::map<int,int> enrichedConnects;
 
-int main(int argc, char **args) { 
-
-    overlappingRegion = 2;
-    globalLocalIterations = 2;
-    globalLocalTolerance = 1e-4;
-    overlappingNHDirichletBoundary = 2;
-    overlappingNHNeumannBoundary = 4;
-
-    //GLOBAL MODEL
-    std::cout << "Solve Global Problem \n";
-
-    //Create Global Model
-    GeoMesh *gmeshG = new GeoMesh();
-    GmshTools::Read(*gmeshG,"../global.msh");
-    CompMesh *cmeshG = new CompMesh(gmeshG,ApproxType::EIsoparametric);
-    CreateGlobalModel(cmeshG);
-    gmeshG->Print("gmeshGlobal.txt");
-    //cmeshG->Print("cmeshGlobal.txt");
-    
-    //Solve Global Problem
-    SolveGlobalProblem(cmeshG);
-
-    CompMesh *cmeshL = nullptr;
-    GeoMesh * gmeshL = new GeoMesh();
-
-    GlobalLocalEnrichment *globalLocal = new GlobalLocalEnrichment(overlappingRegion, dimension, ModElasticity, PoissonRatio, false, 1.0);
-    globalLocal->SetForcingFunction(forcingFunction);
-
-    int it = 0;
-    //for(int it = 0; it < globalLocalIterations; it++){
-    while(it < globalLocalIterations){
-        std::cout << "\nGlobal-Local Iteration " << it + 1 << ": ";
-
-        //LOCAL MODEL
-        std::cout << "\nSolve Local Problem \n";
-        if(it == 0){
-            //Create Local Model
-            GmshTools::Read(*gmeshL,"../local.msh");
-            cmeshL = new CompMesh(gmeshL,ApproxType::EIsoparametric);
-            CreateLocalModel(cmeshG, cmeshL);
-            gmeshL->Print("gmeshLocal.txt");
-            //cmeshL->Print("cmeshLocal.txt");
-
-            MEFGGlobalLocalTools::LocalToGlobalCorrespondence(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, overlappingRegion, overlappingNHDirichletBoundary);
-            MEFGGlobalLocalTools::LocalToGlobalCorrespondenceBoundary(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, overlappingNHNeumannBoundary);
-        }
-        //Solve Local Problem
-        SolveLocalProblem(cmeshL);
-
-        //ENRICHED GLOBAL MODEL
-        std::cout << "\nSolve Enriched Global Problem \n";
-        if(it == 0) MEFGGlobalLocalTools::CreateEnrichedModel(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, enrichedConnects, overlappingNHNeumannBoundary, globalLocal);
-
-        cmeshG->Print("cmeshEnrichedGlobal.txt");
-        SolveEnrichedProblem(cmeshG);
-
-        if(CheckConvergence(it)) break;
-        it++;
-   };
-}   
 
 void CreateGlobalModel(CompMesh *cmeshG){
 
     Elasticity2D *matelasticityG1 = new Elasticity2D(1, ModElasticity, PoissonRatio, false, 1.0); //domínio global
     Elasticity2D *matelasticityG2 = new Elasticity2D(2, ModElasticity, PoissonRatio, false, 1.0); //domínio local
 
-    //matelasticityG1->SetExactSolution(exactSol);
+    matelasticityG1->SetExactSolution(exactSol);
+    matelasticityG2->SetExactSolution(exactSol);
 
     cmeshG->InsertMaterial(matelasticityG1);
     cmeshG->InsertMaterial(matelasticityG2);
 
     //Chapa retangular tracionada
-    enrichedConnects[0]=-1;
-    enrichedConnects[5]=-1;
+    // enrichedConnects[0]=-1;
+    // enrichedConnects[5]=-1;
 
     //Chapa L 
-    //enrichedConnects[8]=-1;
+    // enrichedConnects[8]=-1;
 
     //Q4 element
     //enrichedConnects[28]=-1;
@@ -272,7 +222,7 @@ void CreateGlobalModel(CompMesh *cmeshG){
     //enrichedConnects[64]=-1;
 
     //Q9 element
-    /*enrichedConnects[42]=-1;
+    enrichedConnects[42]=-1;
     enrichedConnects[114]=-1;
     enrichedConnects[216]=-1;
     enrichedConnects[44]=-1;
@@ -291,7 +241,7 @@ void CreateGlobalModel(CompMesh *cmeshG){
     enrichedConnects[200]=-1;
     enrichedConnects[202]=-1;
     enrichedConnects[46]=-1;
-    enrichedConnects[203]=-1;*/
+    enrichedConnects[203]=-1;
 
     //Q4 element
     /*enrichedConnects[44]=-1;
@@ -740,12 +690,12 @@ void CreateGlobalModel(CompMesh *cmeshG){
     val2.setZero();
 
     //chapa retangular
-    L2Projection * matbcG1 = new L2Projection(3,dimension-1,BoundaryConditionType::kDirichlet,val1,val2);
-    val2[1] = 1.0;
-    L2Projection * matbcG2 = new L2Projection(4,dimension-1,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
-    val2.setZero();
-    L2Projection * matbcG3 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    matbcG3->SetForcingFunction(forcingFunction);
+    // L2Projection * matbcG1 = new L2Projection(3,dimension-1,BoundaryConditionType::kDirichlet,val1,val2);
+    // val2[1] = 1.0;
+    // L2Projection * matbcG2 = new L2Projection(4,dimension-1,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    // val2.setZero();
+    // L2Projection * matbcG3 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    // matbcG3->SetForcingFunction(forcingFunction);
 
     //Chapa L teste: apoio fixo no lado BC e carregamento unitário uniforme ao longe de FA
     // L2Projection * matbcG1 = new L2Projection(3,dimension-1,BoundaryConditionType::kDirichlet,val1,val2);
@@ -760,45 +710,51 @@ void CreateGlobalModel(CompMesh *cmeshG){
     // L2Projection * matbcG2 = new L2Projection(4,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
     
     //Chapa L: apoio fixo no ponto D, apoio vertical no ponto A
-    //L2Projection * matbcG1 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
-    //val2[0] = 1.0;
-    //L2Projection * matbcG2 = new L2Projection(4,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    L2Projection * matbcG1 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
+    val2[1] = 1.0;
+    L2Projection * matbcG2 = new L2Projection(4,dimension-2,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    matbcG2->SetExactSolution(exactSol);
 
-    // val2.setZero();
-    //L2Projection * matbcG3 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    // matbcG3->SetForcingFunction(forcingFunctionAB);
-    // L2Projection * matbcG4 = new L2Projection(6,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    // matbcG4->SetForcingFunction(forcingFunctionBC);
-    // L2Projection * matbcG5 = new L2Projection(7,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    // matbcG5->SetForcingFunction(forcingFunctionEF);
-    // L2Projection * matbcG6 = new L2Projection(8,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    // matbcG6->SetForcingFunction(forcingFunctionFA);
+    val2.setZero();
+    L2Projection * matbcG3 = new L2Projection(5,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    matbcG3->SetForcingFunction(forcingFunctionAB);
+    L2Projection * matbcG4 = new L2Projection(6,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    matbcG4->SetForcingFunction(forcingFunctionBC);
+    L2Projection * matbcG5 = new L2Projection(7,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    matbcG5->SetForcingFunction(forcingFunctionEF);
+    L2Projection * matbcG6 = new L2Projection(8,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    matbcG6->SetForcingFunction(forcingFunctionFA);
 
     cmeshG->InsertMaterial(matbcG1);
     cmeshG->InsertMaterial(matbcG2);
     cmeshG->InsertMaterial(matbcG3);
-    //cmeshG->InsertMaterial(matbcG4);
-    //cmeshG->InsertMaterial(matbcG5);
-    //cmeshG->InsertMaterial(matbcG6);
+    cmeshG->InsertMaterial(matbcG4);
+    cmeshG->InsertMaterial(matbcG5);
+    cmeshG->InsertMaterial(matbcG6);
     
     cmeshG->AutoBuild();
 }
 
-void SolveGlobalProblem(CompMesh *cmeshG){
+void SolveGlobalProblem(CompMesh *cmeshG, MeshResults &result){
 
     LinearAnalysis anG(cmeshG,SolverType::ELDLt);
        
     std::vector<std::string> ScalarNames, VectorNames;
     ScalarNames = {"SigmaX","SigmaY","TauXY"};
-    VectorNames = {"Displacement"}; //, "ExactDisplacement"}
+    VectorNames = {"Displacement", "ExactDisplacement"};
 
     anG.Run();
     //anG.PrintGlobalMatrix();
     // anG.PrintSolution();
     //anG.PrintGlobalRhs();
 
-    //VecDouble errors(4);
-    //anG.PostProcessError(errors);
+    VecDouble errors(4);
+    anG.PostProcessError(errors);
+
+    result.error0 = errors[0];
+    result.error1 = errors[1];
+    result.error2 = errors[2];
+    result.error3 = errors[3];
 
     EigenSpMatrix *spMat = dynamic_cast<EigenSpMatrix *>(anG.GlobalMatrix());
     if (!spMat) {
@@ -817,6 +773,7 @@ void SolveGlobalProblem(CompMesh *cmeshG){
 void CreateLocalModel(CompMesh *cmeshG, CompMesh * cmeshL){
 
     Elasticity2D* matelasticityL = new Elasticity2D(1, ModElasticity, PoissonRatio, false, 1.0);
+    matelasticityL->SetExactSolution(exactSol);
     cmeshL->InsertMaterial(matelasticityL);
 
     //BC;
@@ -825,28 +782,28 @@ void CreateLocalModel(CompMesh *cmeshG, CompMesh * cmeshL){
     VecDouble val2(2);
     val2.setZero();
     
-    //InterpolatedBC * matbcL1 = new InterpolatedBC(2,dimension-1,2,BoundaryConditionType::kDirichlet,&globalElementCorrespondence,&globalNodeCorrespondence,cmeshG);
-    //Chapa L: apoio fixo no ponto D, apoio vertical no ponto A
-    //L2Projection * matbcL2 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
+    InterpolatedBC * matbcL1 = new InterpolatedBC(2,dimension-1,2,BoundaryConditionType::kDirichlet,&globalElementCorrespondence,&globalNodeCorrespondence,cmeshG);
+    // Chapa L: apoio fixo no ponto D, apoio vertical no ponto A
+    L2Projection * matbcL2 = new L2Projection(3,dimension-2,BoundaryConditionType::kDirichlet,val1,val2);
     
-    //chapa retangular
-    val2[1] = 1.0;
-    L2Projection * matbcL1 = new L2Projection(3,dimension-1,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
-    val2.setZero();
-    InterpolatedBC * matbcL2 = new InterpolatedBC(2,dimension-1,2,BoundaryConditionType::kDirichlet,&globalElementCorrespondence,&globalNodeCorrespondence,cmeshG);
-    //val2[0] = -2.;
-    //L2Projection * matbcL2 = new L2Projection(2,dimension-1,BoundaryConditionType::kDirectionalNonHomogeneousDirichlet,val1,val2);
-    L2Projection * matbcL3 = new L2Projection(4,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
-    matbcL3->SetForcingFunction(forcingFunction);
+    // //chapa retangular
+    // val2[1] = 1.0;
+    // L2Projection * matbcL1 = new L2Projection(3,dimension-1,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
+    // val2.setZero();
+    // InterpolatedBC * matbcL2 = new InterpolatedBC(2,dimension-1,2,BoundaryConditionType::kDirichlet,&globalElementCorrespondence,&globalNodeCorrespondence,cmeshG);
+    // //val2[0] = -2.;
+    // //L2Projection * matbcL2 = new L2Projection(2,dimension-1,BoundaryConditionType::kDirectionalNonHomogeneousDirichlet,val1,val2);
+    // L2Projection * matbcL3 = new L2Projection(4,dimension-1,BoundaryConditionType::kNeumann,val1,val2);
+    // matbcL3->SetForcingFunction(forcingFunction);
 
     cmeshL->InsertMaterial(matbcL1);
     cmeshL->InsertMaterial(matbcL2);
-    cmeshL->InsertMaterial(matbcL3);
+    // cmeshL->InsertMaterial(matbcL3);
     
     cmeshL->AutoBuild();
 }
 
-void SolveLocalProblem(CompMesh *cmeshL){
+void SolveLocalProblem(CompMesh *cmeshL, MeshResults &result){
 
     LinearAnalysis anL(cmeshL,SolverType::ELDLt);
 
@@ -854,6 +811,14 @@ void SolveLocalProblem(CompMesh *cmeshL){
     // anL.PrintGlobalMatrix();
     // anL.PrintGlobalRhs();
     // anL.PrintSolution();
+
+    VecDouble errors(4);
+    anL.PostProcessError(errors);
+
+    result.error0 = errors[0];
+    result.error1 = errors[1];
+    result.error2 = errors[2];
+    result.error3 = errors[3];
 
     std::vector<std::string> ScalarNames, VectorNames;
     ScalarNames = {"SigmaX","SigmaY","TauXY"};
@@ -881,7 +846,7 @@ void SolveLocalProblem(CompMesh *cmeshL){
     VTUGenerator::PrintResults(cmeshL,"localResult",ScalarNames,VectorNames); 
 };
 
-void SolveEnrichedProblem(CompMesh *cmeshG){
+void SolveEnrichedProblem(CompMesh *cmeshG, MeshResults &result){
 
     LinearAnalysis anE(cmeshG,SolverType::ELU);
 
@@ -889,6 +854,14 @@ void SolveEnrichedProblem(CompMesh *cmeshG){
     // anE.PrintGlobalMatrix();
     // anE.PrintGlobalRhs();
     // anE.PrintSolution();
+
+    VecDouble errors(4);
+    anE.PostProcessError(errors);
+
+    result.error0 = errors[0];
+    result.error1 = errors[1];
+    result.error2 = errors[2];
+    result.error3 = errors[3];
     
     EigenSpMatrix *spMat = dynamic_cast<EigenSpMatrix *>(anE.GlobalMatrix());
     if (!spMat) {
@@ -925,3 +898,63 @@ bool CheckConvergence(int it){
         }
     }
 };
+
+
+
+
+int main(int argc, char **args) { 
+
+    MeshResults resGlobal{}, resLocal{}, resEnriched{};
+
+    //GLOBAL MODEL
+    std::cout << "Solve Global Problem \n";
+
+    //Create Global Model
+    GeoMesh *gmeshG = new GeoMesh();
+    GmshTools::Read(*gmeshG,"../../chapaLGlobal.msh");
+    CompMesh *cmeshG = new CompMesh(gmeshG,ApproxType::EIsoparametric);
+    CreateGlobalModel(cmeshG);
+    gmeshG->Print("gmeshGlobal.txt");
+    //cmeshG->Print("cmeshGlobal.txt");
+    
+    //Solve Global Problem
+    SolveGlobalProblem(cmeshG,resGlobal);
+
+    CompMesh *cmeshL = nullptr;
+    GeoMesh * gmeshL = new GeoMesh();
+
+    GlobalLocalEnrichment *globalLocal = new GlobalLocalEnrichment(overlappingRegion, dimension, ModElasticity, PoissonRatio, false, 1.0);
+    // globalLocal->SetForcingFunction(forcingFunction);
+
+    int it = 0;
+    //for(int it = 0; it < globalLocalIterations; it++){
+    while(it < globalLocalIterations){
+        std::cout << "\nGlobal-Local Iteration " << it + 1 << ": ";
+
+        //LOCAL MODEL
+        std::cout << "\nSolve Local Problem \n";
+        if(it == 0){
+            //Create Local Model
+            GmshTools::Read(*gmeshL,"../../chapaLLocalRef2.msh");
+            cmeshL = new CompMesh(gmeshL,ApproxType::EIsoparametric);
+            CreateLocalModel(cmeshG, cmeshL);
+            gmeshL->Print("gmeshLocal.txt");
+            //cmeshL->Print("cmeshLocal.txt");
+
+            MEFGGlobalLocalTools::LocalToGlobalCorrespondence(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, overlappingRegion, overlappingNHDirichletBoundary);
+            MEFGGlobalLocalTools::LocalToGlobalCorrespondenceBoundary(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, overlappingNHNeumannBoundary);
+        }
+        //Solve Local Problem
+        SolveLocalProblem(cmeshL, resLocal);
+
+        //ENRICHED GLOBAL MODEL
+        std::cout << "\nSolve Enriched Global Problem \n";
+        if(it == 0) MEFGGlobalLocalTools::CreateEnrichedModel(cmeshG,cmeshL, globalElementCorrespondence, globalNodeCorrespondence, enrichedConnects, overlappingNHNeumannBoundary, globalLocal);
+
+        cmeshG->Print("cmeshEnrichedGlobal.txt");
+        SolveEnrichedProblem(cmeshG, resEnriched);
+
+        if(CheckConvergence(it)) break;
+        it++;
+   };
+}   
