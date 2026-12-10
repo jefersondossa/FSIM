@@ -4,6 +4,7 @@ TransientPositionalTruss::TransientPositionalTruss(int matid, int dim, REAL youn
     fDamping = damp;
     fDensity = dens;
     fTimeStep = dt;
+    fIntegScheme = tscheme;
     this->fType = WeakFormType::kTransientPositionalTruss;
 };
 

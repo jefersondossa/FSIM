@@ -343,207 +343,102 @@ void Arlequin::SetElementBoxes() {
 void Arlequin::searchNodeCorrespondence(VecDouble &x,CompMesh *cmesh, 
                                         int &elCorr, VecDouble &xsiCorr, int elSearch){
     
-    int DIM = cmesh->Dimension();
-    int DEG = cmesh->GetDefaultOrder();
-    VecDouble xsiCC(DIM);
-    std::pair<VecDouble,VecDouble> XK;
-
-    elCorr = 150000;
-    VecDouble xsi(DIM);
-    VecDouble x_(DIM);
-    VecDouble deltaX(DIM);
-    VecDouble deltaXsi(DIM);
-    xsi.setZero(); x_.setZero(); deltaX.setZero(); deltaXsi.setZero();
-
-
-    
-    xsiCC.fill(1.e10);
+    const int DIM = cmesh->Dimension();
+    const int notFound = 150000;
+    elCorr = notFound;
     xsiCorr.fill(1.e50);
-    xsi.fill(1./3.);
-    x_.fill(0.);
-    
+
+    const double t1 = -1.e-2;   // tolerance outside the parametric domain
+    const double t2 =  1. - t1;
+
+    VecDouble xsi(DIM), x_(DIM), deltaX(DIM), deltaXsi(DIM);
+
+    // Newton search of the parametric coordinates of x in element el; returns
+    // true if x lies inside the element (within the tolerance t1).
+    auto tryElement = [&](Element *el) -> bool {
+        const VecInt &nodes = el->Reference()->getGeometricNodes();
+        auto &integdata = el->IntegrationData();
+
+        if (el->Type() == ETriangle) xsi.fill(1./3.);
+        else xsi.setZero();
+
+        // x_ = x(xsi), with phi and the jacobian evaluated at xsi
+        auto mapToX = [&](){
+            integdata.fAdimCoord = xsi;
+            el->Reference()->ComputeJacobianSearch(integdata);
+            x_.setZero();
+            const int nElNodes = integdata.fPhi.size();
+            for (int i = 0; i < nElNodes; i++){
+                const VecDouble &xint = cmesh->Reference()->NodeVec()[nodes[i]]->getCoordinates();
+                for (int k = 0; k < DIM; k++) x_[k] += xint[k] * integdata.fPhi[i];
+            }
+        };
+        mapToX();
+
+        double error = 1.e6;
+        int iterations = 0;
+        while ((error > 1.e-8) && (iterations < 4)) {
+            iterations++;
+            deltaX = x - x_;
+            deltaXsi = integdata.fA0Inv*deltaX;
+            xsi += deltaXsi;
+            mapToX();   // phi and jacobian at the NEW xsi
+            error = deltaXsi.norm();
+        }
+
+        bool inside = false;
+        switch (el->Type())
+        {
+        case ETriangle:
+            inside = (xsi[0] >= t1) && (xsi[1] >= t1) && ((1. - xsi[0] - xsi[1]) >= t1) &&
+                     (xsi[0] <= t2) && (xsi[1] <= t2) && ((1. - xsi[0] - xsi[1]) <= t2);
+            break;
+        case EQuadrilateral:
+            inside = (xsi[0] >= t1-1.) && (xsi[1] >= t1-1.) &&
+                     (xsi[0] <= t2) && (xsi[1] <= t2);
+            break;
+        default:
+            PanicButton();
+            break;
+        }
+        if (inside){
+            xsiCorr = xsi;
+            elCorr = el->Index();
+        }
+        return inside;
+    };
+
+    // Starting element: the given one, or the first element of the mesh dimension
     Element *elemsearch = nullptr;
-    if (cmesh->ElementVec()[elSearch]->Dimension() != cmesh->Dimension()){
+    if (cmesh->ElementVec()[elSearch]->Dimension() != DIM){
         for (int i=0; i<cmesh->NElements(); i++){
-            if(cmesh->ElementVec()[i]->Dimension() != cmesh->Dimension()) continue;
+            if(cmesh->ElementVec()[i]->Dimension() != DIM) continue;
             elemsearch = cmesh->ElementVec()[i];
             break;
         }
     } else {
         elemsearch = cmesh->ElementVec()[elSearch];
     }
-    VecInt connec = elemsearch -> Reference() -> getGeometricNodes();
-    
-    auto &integdata = elemsearch->IntegrationData();
-    integdata.fAdimCoord = xsi;
-    elemsearch-> Reference() -> ComputeJacobianSearch(integdata);
-    int nElNodes = integdata.fPhi.size();
 
-    for (int i = 0; i < nElNodes; i++){
-        VecDouble xint = cmesh->Reference()->NodeVec()[connec[i]] -> getCoordinates();
-        for (int k = 0; k < DIM; k++){
-            x_[k] += xint[k] * integdata.fPhi[i];
-        }        
-    };
+    if (tryElement(elemsearch)) return;
 
-    double error = 1.e6;
-    int iterations = 0;
+    const int nEl = fFirstSearch ? cmesh->NElements()
+                                 : elemsearch->Reference()->getNumberOfNeighborElements();
+    for (int jel = 0; jel < nEl; jel++){
+        const int iel = fFirstSearch ? jel : elemsearch->Reference()->getNeighborElement(jel);
+        Element *el = cmesh->ElementVec()[iel];
+        if (el->Dimension() != DIM) continue;
 
-    while ((error > 1.e-8) && (iterations < 4)) {
-        
-        iterations++;
-        
-        for (int k = 0; k < DIM; k++) deltaX[k] = x[k] - x_[k];
-        deltaXsi.setZero();
-        
-        elemsearch -> Reference() -> ComputeJacobianSearch(elemsearch->IntegrationData());
+        // Check if the node is inside the element box
+        std::pair<VecDouble,VecDouble> XK = el->Reference()->getXIntersectionParameter();
+        if ((x[0] < XK.first[0]) || (x[0] > XK.second[0]) ||
+            (x[1] < XK.first[1]) || (x[1] > XK.second[1])) continue;
 
-        // for (int i = 0; i < DIM; i++)
-        //     for (int j = 0; j < DIM; j++)
-        //         deltaXsi[i] += ainv(j,i) * deltaX[j];
-        deltaXsi = elemsearch->IntegrationData().fA0Inv*deltaX;    
-
-        xsi += deltaXsi;
-        x_.setZero();
-        
-        integdata.fAdimCoord = xsi;
-        // shapeQuad.Shape(xsi,phi_);
-        
-        for (int i=0; i<nElNodes; i++){
-            VecDouble xint = cmesh->Reference()->NodeVec()[connec[i]] -> getCoordinates();
-            for (int k = 0; k < DIM; k++)x_[k] += xint[k] * integdata.fPhi[i];
-        };
-
-        error = std::sqrt(deltaXsi[0]*deltaXsi[0] + deltaXsi[1]*deltaXsi[1]);
-    };
-    
-    double t1 = -1.e-2;
-    double t2 =  1. - t1;
-    
-    xsiCC[0] = xsi[0];
-    xsiCC[1] = xsi[1];       
-
-    if ((xsiCC[0] >= t1) && (xsiCC[1] >= t1) && ((1. - xsiCC[0] - xsiCC[1]) >= t1) &&
-        (xsiCC[0] <= t2) && (xsiCC[1] <= t2) && ((1. - xsiCC[0] - xsiCC[1]) <= t2)){
-
-        xsiCorr[0] = xsi[0]; xsiCorr[1] = xsi[1];
-        elCorr = elemsearch->Index();
-        // return;
-    } else {
-
-        int nEl;
-        if (fFirstSearch){
-            nEl = cmesh->NElements();
-        } else {
-            nEl = elemsearch -> Reference() -> getNumberOfNeighborElements(); 
-        }   
-
-        for (int jel = 0; jel < nEl; jel++){
-            if (cmesh->ElementVec()[jel]->Dimension()!= cmesh->Dimension()) continue;
-            if (fFirstSearch){
-                connec = cmesh->ElementVec()[jel] -> getConnectivityIndices();
-            } else {
-                connec = cmesh->ElementVec()[elemsearch -> Reference() -> getNeighborElement(jel)] -> getConnectivityIndices();
-            }   
-
-            //get boxes information        
-            XK = cmesh->ElementVec()[jel] -> Reference() -> getXIntersectionParameter();
-
-            //Chech if the node is inside the element box
-            if ((x[0] < XK.first[0]) || (x[0] > XK.second[0]) ||
-                (x[1] < XK.first[1]) || (x[1] > XK.second[1])) continue;
-            
-            //Compute nodal correspondence
-            xsiCC.fill(1.e10);
-    
-            for (int i = DIM; i--; ){
-                xsi[i] = 1. / 3.;
-                x_[i] = 0.;
-            }
-
-            // shapeQuad.Shape(xsi,phi_);
-            cmesh->ElementVec()[jel]->IntegrationData().fAdimCoord = xsi;
-            cmesh->ElementVec()[jel]->Reference()->ComputeJacobianSearch(cmesh->ElementVec()[jel]->IntegrationData());
-
-            for (int i = 0; i < nElNodes; i++){
-                VecDouble xint = cmesh->Reference()->NodeVec()[connec[i]] -> getCoordinates();
-                for (int k = DIM; k--; )
-                    x_[k] += xint[k] * cmesh->ElementVec()[jel]->IntegrationData().fPhi[i];
-            };
-            
-            double error = 1.e6;
-            int iterations = 0;
-
-            while ((error > 1.e-8) && (iterations < 4)) {
-                
-                iterations++;
-
-                for (int k = DIM; k--; ){
-                    deltaX[k] = x[k] - x_[k];
-                    deltaXsi[k] = 0.;
-                }
-                
-                cmesh->ElementVec()[jel] -> Reference() -> ComputeJacobianSearch(cmesh->ElementVec()[jel]->IntegrationData());
-                auto ainv = cmesh->ElementVec()[jel]->IntegrationData().fA0Inv;
-                for (int i = 0; i < DIM; i++)
-                    for (int j = 0; j < DIM; j++)
-                        deltaXsi[i] += ainv(i,j) * deltaX[j];
-                
-                for (int k = DIM; k--; ){
-                    xsi[k] += deltaXsi[k];
-                    x_[k] = 0.;
-                }
-            
-                cmesh->ElementVec()[jel]->IntegrationData().fAdimCoord = xsi;
-                cmesh->ElementVec()[jel] -> Reference() -> ComputeJacobianSearch(cmesh->ElementVec()[jel]->IntegrationData());
-                for (int i=0; i<nElNodes; i++){
-                    VecDouble xint = cmesh->Reference()->NodeVec()[connec[i]] -> getCoordinates();
-                    for (int k = DIM; k--; ) x_[k] += xint[k] * cmesh->ElementVec()[jel]->IntegrationData().fPhi[i];
-                };
-                        
-                error = std::sqrt(deltaXsi[0]*deltaXsi[0] + deltaXsi[1]*deltaXsi[1]);
-            };
-            
-            double t1 = -1.e-2;
-            double t2 =  1. - t1;
-            
-            xsiCC[0] = xsi[0];
-            xsiCC[1] = xsi[1];       
-
-            switch (elemsearch->Type())
-            {
-            case ETriangle:
-                if ((xsiCC[0] >= t1) && (xsiCC[1] >= t1) && ((1. - xsiCC[0] - xsiCC[1]) >= t1) &&
-                    (xsiCC[0] <= t2) && (xsiCC[1] <= t2) && ((1. - xsiCC[0] - xsiCC[1]) <= t2)){
-
-                    xsiCorr[0] = xsi[0]; xsiCorr[1] = xsi[1];
-                    elCorr = jel;
-                    return;
-                }
-                break;
-            case EQuadrilateral:
-                if ((xsiCC[0] >= t1-1.) && (xsiCC[1] >= t1-1.) &&
-                    (xsiCC[0] <= t2) && (xsiCC[1] <= t2)){
-
-                    xsiCorr[0] = xsi[0]; xsiCorr[1] = xsi[1];
-                    elCorr = jel;
-                    return;
-                }
-                break;
-
-            default:
-                PanicButton();
-                break;
-            }
-        }
-    };
-
-    if (fabs(xsi[0]) > 2.) {
-        std::cout << "PROBLEM SEARCHING NODE CORRESPONDENCE " << std::endl;
-        PanicButton();
+        if (tryElement(el)) return;
     }
-    if (elCorr == 150000) PanicButton();
-    return;
+
+    std::cout << "PROBLEM SEARCHING NODE CORRESPONDENCE " << std::endl;
+    PanicButton();
 };
 
 //------------------------------------------------------------------------------

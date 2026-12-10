@@ -48,28 +48,34 @@ void CouplingGlobal::ComputeStiffness(int &index, IntPointData &data, std::vecto
     int nstate = NState();
     // if (this->Mesh()->getProblemParameters().ProbType() == ProblemType::EPoisson){
     
+    // Element matrix layout (see Assemble): row nstate*i+istate (Lagrange multiplier, local
+    // shape function i), column nstate*j+jstate (coarse shape function j).
+    // fDPhiX0 is (dim x nphi): dphi_dx(m,i) = d phi_i / d x_m.
     for (int i = 0; i < nphi; i++){
         for (int j = 0; j < nphi; j++){
             REAL l2 = data.fPhi[i] * dataglobal.fPhi[j] * WJ * fK0;
             for (int istate = 0; istate < nstate; istate++){
                 // L2 COUPLING OPERATOR
                 Stiffness[0](nstate*i+istate,nstate*j+istate) += l2;
-                // H1 COUPLING OPERATOR
-                if (fK1 > 0){
+            }
+            // H1 COUPLING OPERATOR
+            if (fK1 > 0){
+                REAL lapl = 0.;
+                for (int m = DIM; m--; ) lapl += dphi_dx(m,i) * dphi_dxGlobal(m,j);
+                if (nstate == 1){
+                    // Scalar problem: grad(lambda) . grad(u)
+                    Stiffness[0](i,j) += lapl * fK1 * WJ;
+                } else {
+                    // Vector problem (first DIM states): grad(lambda) : (grad(u) + grad(u)^T)
                     for (int k = DIM; k--;  ){
                         for (int l = DIM; l--; ){
-                            REAL K = dphi_dx(i,l) * dphi_dxGlobal(j,k) * fK1;
-                            if (k==l) for (int m = DIM; m--; ) K += dphi_dx(m,i) * dphi_dxGlobal(m,j);
-                            Stiffness[0](DIM*i+k,DIM*j+l) += K * WJ;
+                            REAL K = dphi_dx(l,i) * dphi_dxGlobal(k,j);
+                            if (k==l) K += lapl;
+                            Stiffness[0](nstate*i+k,nstate*j+l) += K * fK1 * WJ;
                         }
                     }
-                }     
-                // for (int l = 0; l < DIM; l++){
-                //     //H1 COUPLING OPERATOR
-                //     REAL K = dphi_dx(i,l) * dphi_dxGlobal(j,l);
-                //     Stiffness[0](i,j) += K * WJ * fK1;
-                // };
-            };
+                }
+            }
         };
     }
     // } else {

@@ -142,6 +142,10 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
 
     u[0] = (1/E) * (24*x*y - 120*x);
     u[1] = (1/E) * (-12*x*x - 3.6*y*y + 36*y);
+    gradU(0,0) = (1/E) * (24*y - 120);
+    gradU(0,1) = (1/E) * (24*x);
+    gradU(1,0) = (1/E) * (-24*x);
+    gradU(1,1) = (1/E) * (-7.2*y + 36);
 
 };
 
@@ -164,7 +168,7 @@ auto exactSolSing = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU
     
     //We need the derivatives with respect to x and y.
     REAL dUxdr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa - Q*(lambda+1))*cos(lambda*theta) - lambda*cos((lambda-2)*theta));
-    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*cos(lambda*theta) + lambda*cos((lambda-2)*theta));
+    REAL dUydr = (A/(2*G)) * lambda * pow(r, (lambda-1)) * ((kappa + Q*(lambda+1))*sin(lambda*theta) + lambda*sin((lambda-2)*theta));
 
     REAL dUxdtheta = (A/(2*G)) * pow(r, lambda) * (-(kappa - Q*(lambda+1)) * lambda * sin(lambda*theta) + lambda * (lambda-2) * sin((lambda-2)*theta));
     REAL dUydtheta = (A/(2*G)) * pow(r, lambda) * ((kappa + Q*(lambda+1)) * lambda * cos(lambda*theta) + lambda * (lambda-2) * cos((lambda-2)*theta));
@@ -172,7 +176,7 @@ auto exactSolSing = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU
     gradU(0,0) = dUxdr*(x/r) + dUxdtheta*(-y/pow(r, 2));
     gradU(0,1) = dUxdr*(y/r) + dUxdtheta*(x/pow(r, 2));
     gradU(1,0) = dUydr*(x/r) + dUydtheta*(-y/pow(r, 2));
-    gradU(1,1) = dUydr*(y/r) + dUxdtheta*(x/pow(r, 2));
+    gradU(1,1) = dUydr*(y/r) + dUydtheta*(x/pow(r, 2));
 };
 
 void SolveProblem(CompMesh *cmesh);

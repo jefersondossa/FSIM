@@ -1,7 +1,7 @@
 #include "TransientPositional2D.h"
 
 TransientPositional2D::TransientPositional2D(int matid, REAL young, REAL poisson, bool planes, REAL damp, REAL dens, REAL dt, TimeIntegScheme integscheme) : 
-                        ElasticityPositional2D(matid,young,poisson,planes) {
+                        ElasticityPositional2D(matid,young,poisson,1.,planes) {
     fDamping = damp;
     fDensity = dens;
     fTimeStep = dt;
@@ -50,12 +50,28 @@ void TransientPositional2D::ComputeResidual(int &index, IntPointData &data, VecD
     const VecDouble &disp = data.fSol;
     const VecDouble &dispPrev = data.fSolPrev;
 
+    // Newton residual convention (see ElasticityPositional2D): Rhs = F_ext - F_int - M a_{n+1} - C v_{n+1},
+    // tangent = K + M/(beta dt^2) + C gamma/(beta dt), with mass-proportional damping C = fDamping * M.
+    // Newmark: a_{n+1} = (y - y_n)/(beta dt^2) - v_n/(beta dt) - (1/(2 beta) - 1) a_n
+    //          v_{n+1} = v_n + dt [(1 - gamma) a_n + gamma a_{n+1}]
     auto qs = dispPrev/(fBeta*fTimeStep*fTimeStep) + vel/(fBeta*fTimeStep) +
                     (1./(2.*fBeta) - 1.) * acel;
                     
     for (size_t i = 0; i < nphi; i++){
         Rhs[2*i  ] -= (disp[0]/(fBeta * fTimeStep * fTimeStep) -qs[0]) * data.fPhi[i] * fDensity * WJ;
         Rhs[2*i+1] -= (disp[1]/(fBeta * fTimeStep * fTimeStep) -qs[1]) * data.fPhi[i] * fDensity * WJ;
+    }
+
+    // Damping force C v_{n+1}: its derivative gamma*fDamping/(beta dt) * M is already in the tangent
+    if (fDamping != 0.){
+        for (int k = 0; k < 2; k++){
+            const REAL acelNew = (disp[k]-dispPrev[k])/(fBeta*fTimeStep*fTimeStep) - vel[k]/(fBeta*fTimeStep)
+                                 - (1./(2.*fBeta) - 1.) * acel[k];
+            const REAL velNew = vel[k] + fTimeStep * ((1.-fGamma) * acel[k] + fGamma * acelNew);
+            for (int i = 0; i < nphi; i++){
+                Rhs[2*i+k] -= velNew * data.fPhi[i] * fDensity * fDamping * WJ;
+            }
+        }
     }
 };
 

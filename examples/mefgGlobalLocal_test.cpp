@@ -75,7 +75,8 @@ int main(int argc, char **args) {
         // Ex: if all element node coordinate x < .1, then they will be enriched. 
         bool enriched = true;
         auto geoNodes = geoEl->getGeometricNodes();
-        for (auto node:geoNodes){
+        for (int in = 0; in < geoNodes.size(); in++){
+            const int node = geoNodes[in];
             if (gmeshG->NodeVec()[node]->getCoordinateValue(0) > 0.1){
                 enriched = false;
             }

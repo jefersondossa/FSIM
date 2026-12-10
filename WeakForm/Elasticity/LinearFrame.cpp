@@ -101,7 +101,6 @@ void LinearFrame::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs
         rotation(3*j+1,3*j+1) = cosa;
         rotation(3*j+2,3*j+2) = 1.;
     }
-    std::cout << "Rotation matrix: \n" << rotation << std::endl;
     Rhs += rotation.transpose() * Rhsaux;
     
 };

@@ -24,13 +24,8 @@ IntRule0d::IntRule0d(int order) {
 
 
 void IntRule0d::SetOrder(int order) {
-    fOrder = order;  
-
-#ifdef DEBUG_BUILD    
-    if (order != 0) {
-        fOrder = 0;
-    }
-#endif
+    // A point rule is always of order 0
+    fOrder = 0;
     int npoints = 1;
     
     fPoints.resize(npoints, 0);

@@ -246,120 +246,27 @@ MatrixDouble Tensor3D::Eigenvectors(){
 }
 
 void Tensor3D::SpectralDecomposition(VecDouble &eigenvalues, std::vector<MatrixDouble> &eigenprojections){ 
-    eigenvalues.resize(3); 
+    // Eigenvalues in descending order and rank-one eigenprojections E_i = v_i v_i^T,
+    // so that T = sum_i lambda_i E_i and sum_i E_i = I always hold. The closed form
+    // of Souza Neto (A.4) used before divided by the eigenvalues (garbage for a zero
+    // eigenvalue, e.g. pure shear) and only detected repeated eigenvalues with an
+    // exact comparison (returning identity / duplicated projections otherwise).
+    eigenvalues.resize(3);
     eigenprojections.resize(3);
 
-    //A.4 Souza Neto
-    REAL i1 = I1();
-    REAL i2 = I2();
-    REAL i3 = I3();
-    REAL R = (-2.*i1*i1*i1 + 9.*i1*i2 - 27.*i3) / 54.;
-    REAL Q = (i1*i1 - 3.*i2)/9.;
-    REAL sqQ = sqrt(Q);
-    REAL valcos = R/(Q*sqQ);
-    if (valcos < -1.) valcos = -1.;
-    if (valcos >  1.) valcos = 1.;
-    REAL theta = acos(valcos);
-    if (fabs(i2) < 1.e-10){
-        eigenvalues.setZero();
-        return;
-    } else {
-        eigenvalues[0] = -2. * sqQ * cos(theta/3.) + i1/3.; 
-        eigenvalues[1] = -2. * sqQ * cos((theta+2.*M_PI)/3.) + i1/3.; 
-        eigenvalues[2] = -2. * sqQ * cos((theta-2.*M_PI)/3.) + i1/3.;
-    }
-
-    MatrixDouble aux = MatrixForm();
-    
-
-    // If all eigenvalues are different
-    MatrixDouble ident(3,3);
-    ident.setIdentity();
-    if (fabs(eigenvalues[0]-eigenvalues[1]) > 1.e-10 && fabs(eigenvalues[0]-eigenvalues[2]) > 1.e-10 && fabs(eigenvalues[1]-eigenvalues[2]) > 1.e-10){
-        for (size_t i = 0; i < 3; i++){
-            eigenprojections[i] = eigenvalues[i]/(2.*eigenvalues[i]*eigenvalues[i]*eigenvalues[i]-i1*eigenvalues[i]*eigenvalues[i]+i3) *(aux*aux - (i1-eigenvalues[i])*aux + (i3/eigenvalues[i])*ident);
-        }
-#ifdef DEBUG_BUILD
-    if (std::isnan(eigenprojections[0].norm())||std::isnan(eigenprojections[1].norm())||std::isnan(eigenprojections[2].norm())){
+    const Eigen::Matrix3d m = MatrixForm();
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(m);
+    if (solver.info() != Eigen::Success){
+        std::cout << "Tensor3D::SpectralDecomposition: eigen solver failed" << std::endl;
         PanicButton();
     }
-#endif
-    } else if (eigenvalues[0]==eigenvalues[1]){
-        eigenprojections[2] = eigenvalues[2]/(2.*eigenvalues[2]*eigenvalues[2]*eigenvalues[2]-i1*eigenvalues[2]*eigenvalues[2]+i3) *(aux*aux - (i1-eigenvalues[2])*aux + (i3/eigenvalues[2])*ident);
-        eigenprojections[0] = ident-eigenprojections[2];
-        eigenprojections[1] = ident-eigenprojections[2];
-#ifdef DEBUG_BUILD
-    if (std::isnan(eigenprojections[0].norm())||std::isnan(eigenprojections[1].norm())||std::isnan(eigenprojections[2].norm())){
-        PanicButton();
-    }
-#endif
-    } else if (eigenvalues[0]==eigenvalues[2]){
-        eigenprojections[1] = eigenvalues[1]/(2.*eigenvalues[1]*eigenvalues[1]*eigenvalues[1]-i1*eigenvalues[1]*eigenvalues[1]+i3) *(aux*aux - (i1-eigenvalues[1])*aux + (i3/eigenvalues[1])*ident);
-        eigenprojections[0] = ident-eigenprojections[1];
-        eigenprojections[2] = ident-eigenprojections[1];
-        
-#ifdef DEBUG_BUILD
-    if (std::isnan(eigenprojections[0].norm())||std::isnan(eigenprojections[1].norm())||std::isnan(eigenprojections[2].norm())){
-        PanicButton();
-    }
-#endif        
-    } else if (eigenvalues[1]==eigenvalues[2]) {
-        eigenprojections[0] = eigenvalues[0]/(2.*eigenvalues[0]*eigenvalues[0]*eigenvalues[0]-i1*eigenvalues[0]*eigenvalues[0]+i3) *(aux*aux - (i1-eigenvalues[0])*aux + (i3/eigenvalues[0])*ident);
-        eigenprojections[2] = ident-eigenprojections[0];
-        eigenprojections[1] = ident-eigenprojections[0];
-#ifdef DEBUG_BUILD
-    if (std::isnan(eigenprojections[0].norm())||std::isnan(eigenprojections[1].norm())||std::isnan(eigenprojections[2].norm())){
-        PanicButton();
-    }
-#endif
-    } else {
-        eigenprojections[0] = ident;
-        eigenprojections[1] = ident;
-        eigenprojections[2] = ident;
-#ifdef DEBUG_BUILD
-    if (std::isnan(eigenprojections[0].norm())||std::isnan(eigenprojections[1].norm())||std::isnan(eigenprojections[2].norm())){
-        PanicButton();
-    }
-#endif
-    }
-
-    std::vector<int> newindex(3);
-    // Sorting in descending order manually
-    if (eigenvalues[0] > eigenvalues[1] && eigenvalues[0] > eigenvalues[2]){
-        newindex[0] = 0;
-        if (eigenvalues[1] > eigenvalues[2]){
-            newindex[1] = 1;
-            newindex[2] = 2;
-        } else {
-            newindex[1] = 2;
-            newindex[2] = 1;
-        }
-    } else if (eigenvalues[1] > eigenvalues[2]){
-        newindex[0] = 1;
-        if (eigenvalues[0] > eigenvalues[2]){
-            newindex[1] = 0;
-            newindex[2] = 2;
-        } else {
-            newindex[1] = 2;
-            newindex[2] = 0;
-        }
-    } else {
-        newindex[0] = 2;
-        if (eigenvalues[0] > eigenvalues[1]){
-            newindex[1] = 0;
-            newindex[2] = 1;
-        } else {
-            newindex[1] = 1;
-            newindex[2] = 0;
-        }
-    }
-    auto copyeigval = eigenvalues;
-    auto copyeigproj = eigenprojections;
+    // Eigen returns ascending eigenvalues
     for (int i = 0; i < 3; i++){
-        eigenvalues[i] = copyeigval[newindex[i]];
-        eigenprojections[i] = copyeigproj[newindex[i]];
+        const int k = 2 - i;
+        eigenvalues[i] = solver.eigenvalues()[k];
+        const Eigen::Vector3d v = solver.eigenvectors().col(k);
+        eigenprojections[i] = v * v.transpose();
     }
-
 }
 
 Tensor3D Tensor3D::Multiply(MatrixDouble &mat){

@@ -187,7 +187,7 @@ void PlasticityModel::VoigtToTensor(MatrixDouble &tensor, VecDouble &voigt){
     case 3:
         if (tensor.rows() != 3) tensor.resize(3,3);
         tensor(0,0) = voigt[0];
-        tensor(1,2) = voigt[1];
+        tensor(1,1) = voigt[1];
         tensor(2,2) = voigt[2];
         tensor(0,1) = tensor(1,0) = voigt[3];
         tensor(0,2) = tensor(2,0) = voigt[4];

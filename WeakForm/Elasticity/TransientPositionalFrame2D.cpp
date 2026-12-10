@@ -4,6 +4,7 @@ TransientPositionalFrame2D::TransientPositionalFrame2D(int matid, REAL young, RE
     fDamping = damp;
     fDensity = dens;
     fTimeStep = dt;
+    fIntegScheme = tscheme;
     this->fType = WeakFormType::kTransientPositionalFrame2D;
 };
 

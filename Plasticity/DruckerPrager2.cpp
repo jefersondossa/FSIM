@@ -1,6 +1,6 @@
-#include "DruckerPrager.h"
+#include "DruckerPrager2.h"
 
-DruckerPrager::DruckerPrager(WeakForm *elast, REAL phi, REAL psi, bool oe) : PlasticityModel(elast){
+DruckerPrager2::DruckerPrager2(WeakForm *elast, REAL phi, REAL psi, bool oe) : PlasticityModel(elast){
 
     fInternalFriction = phi;
     fOuterEdges = oe;
@@ -31,7 +31,7 @@ DruckerPrager::DruckerPrager(WeakForm *elast, REAL phi, REAL psi, bool oe) : Pla
 
 }
 
-void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
+void DruckerPrager2::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
     
     // 6x6 Voigt tangent tensor on the stack
     Matrix6R fTangentTensor;
@@ -86,12 +86,12 @@ void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, Matr
     fElasticModel->ComputeStiffness(index,data,Stiffness);
 };
     
-void DruckerPrager::ComputeError(IntPointData &data, VecDouble &errors){
+void DruckerPrager2::ComputeError(IntPointData &data, VecDouble &errors){
     fElasticModel->ComputeError(data,errors);
 };
 
 
-REAL DruckerPrager::YieldFunction(int &index, IntPointData &data, Tensor3D &Stress){
+REAL DruckerPrager2::YieldFunction(int &index, IntPointData &data, Tensor3D &Stress){
     REAL YF = 0.;
     REAL fCohesion = 0.;
     if (fPlaneStress){
@@ -110,7 +110,7 @@ REAL DruckerPrager::YieldFunction(int &index, IntPointData &data, Tensor3D &Stre
     return YF;
 }
 
-REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stress){
+REAL DruckerPrager2::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stress){
     //Newton-Raphson to find plastic multiplier
 
     // fEtaBar criasdo no .h
@@ -178,7 +178,7 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     return dGamma;
 }
 
-void DruckerPrager::UpdateStateVariables(int &index, IntPointData &data, Tensor3D &Stress){
+void DruckerPrager2::UpdateStateVariables(int &index, IntPointData &data, Tensor3D &Stress){
     
     auto strial = Stress.Deviatory();
     Tensor3D epsilonUpdated(strial);

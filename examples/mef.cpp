@@ -147,6 +147,10 @@ auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
 
     u[0] = (1/E) * (24*x*y - 120*x);
     u[1] = (1/E) * (-12*x*x - 3.6*y*y + 36*y);
+    gradU(0,0) = (1/E) * (24*y - 120);
+    gradU(0,1) = (1/E) * (24*x);
+    gradU(1,0) = (1/E) * (-24*x);
+    gradU(1,1) = (1/E) * (-7.2*y + 36);
 
 };
 

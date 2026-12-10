@@ -8,6 +8,8 @@ file(GLOB plasticity
     VonMises.cpp
     Tresca.h
     Tresca.cpp
+    TrescaPerfectPlastic.h
+    TrescaPerfecPlastic.cpp
     PlasticStep.h
     PlasticStep.cpp
     DruckerPrager.h

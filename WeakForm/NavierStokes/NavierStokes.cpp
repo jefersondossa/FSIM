@@ -60,7 +60,8 @@ void NavierStokes::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
                 REAL Guu = 0.;
                 for (int m = DIM; m--; ) Guu += data.fDPhiX0(m,i) * data.fDSolDx(m,k) * shapeFj * this->tPSPG_;
 
-                Stiffness((DIM+1)*j+DIM,(DIM+1)*i+k) += (G + Guu) * WJ;
+                // PSPG row of test node i, velocity column k of trial node j
+                Stiffness((DIM+1)*i+DIM,(DIM+1)*j+k) += (G + Guu) * WJ;
             }
         };
     };

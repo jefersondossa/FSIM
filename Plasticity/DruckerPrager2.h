@@ -1,10 +1,10 @@
-#ifndef DruckerPrager_H
-#define DruckerPrager_H
+#ifndef DruckerPrager2_H
+#define DruckerPrager2_H
 
 #include "PlasticityModel.h"
 
-/// @brief Implements the linear hardening plasticity model
-class DruckerPrager : public PlasticityModel
+/// @brief Alternative (older) Drucker-Prager implementation, kept for reference. See DruckerPrager for the HYPLAS-based one.
+class DruckerPrager2 : public PlasticityModel
 {
 protected:
     REAL fInternalFriction;
@@ -31,7 +31,7 @@ public:
     /// @param psi dilatacy angle
     /// @param oe outer edges
     
-    DruckerPrager(WeakForm *elast, REAL phi, REAL psi, bool oe = true);
+    DruckerPrager2(WeakForm *elast, REAL phi, REAL psi, bool oe = true);
 
     /// @brief Overloads the updated weak form stiffness matrix computation for the plasticity model
     /// @param index integration point index

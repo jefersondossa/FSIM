@@ -126,40 +126,45 @@ void ArlequinMatRedEigen::AddValueMatrix(int &row, int &col, REAL &val) {
 };
 void ArlequinMatRedEigen::PutValueMatrix(int &row, int &col, REAL &val) {
     FlushTriplets();
+    const int d01 = fDim0+fDim1;
     if (row < fDim0 && col < fDim0){// Belongs to K0
         fK0.coeffRef(row, col) = val;
-        return;
-    } else if (row < fDim0 && col > fDim0+fDim1){ // Belongs to L0
-        fL0.coeffRef(row, col-fDim0-fDim1) = val;
-        return;
-    } else if (row >= fDim0 && row < fDim0+fDim1 && col >= fDim0 && col < fDim0+fDim1){ // Belongs to K1
+    } else if (row < fDim0 && col >= d01){ // Belongs to L0
+        fL0.coeffRef(row, col-d01) = val;
+    } else if (col < fDim0 && row >= d01){ // Belongs to L0T
+        fL0T.coeffRef(row-d01, col) = val;
+    } else if (row >= fDim0 && row < d01 && col >= fDim0 && col < d01){ // Belongs to K1
         fK1.coeffRef(row-fDim0, col-fDim0) = val;
-        return;
-    } else if (row >= fDim0 && row < fDim0+fDim1 && col > fDim0+fDim1){ // Belongs to L1
-        fL1.coeffRef(row-fDim0, col-fDim0-fDim1) = val;
-        return;
-    } else if (row > fDim0+fDim1 && col > fDim0+fDim1){ // Belongs to E
-        fE.coeffRef(row-fDim0-fDim1, col-fDim0-fDim1) = val;
-        return;
+    } else if (row >= fDim0 && row < d01 && col >= d01){ // Belongs to L1
+        fL1.coeffRef(row-fDim0, col-d01) = val;
+    } else if (col >= fDim0 && col < d01 && row >= d01){ // Belongs to L1T
+        fL1T.coeffRef(row-d01, col-fDim0) = val;
+    } else if (row >= d01 && col >= d01){ // Belongs to E
+        fE.coeffRef(row-d01, col-d01) = val;
     } else {
         PanicButton();
     }
 };
 REAL ArlequinMatRedEigen::GetValueMatrix(int &row, int &col) {
     FlushTriplets();
+    const int d01 = fDim0+fDim1;
     if (row < fDim0 && col < fDim0){// Belongs to K0
-        return fK0.coeffRef(row, col);
-    } else if (row < fDim0 && col > fDim0+fDim1){ // Belongs to L0
-        return fL0.coeffRef(row, col-fDim0-fDim1);
-    } else if (row >= fDim0 && row < fDim0+fDim1 && col >= fDim0 && col < fDim0+fDim1){ // Belongs to K1
-        return fK1.coeffRef(row-fDim0, col-fDim0);
-    } else if (row >= fDim0 && row < fDim0+fDim1 && col > fDim0+fDim1){ // Belongs to L1
-        return fL1.coeffRef(row-fDim0, col-fDim0-fDim1);
-    } else if (row > fDim0+fDim1 && col > fDim0+fDim1){ // Belongs to E
-        return fE.coeffRef(row-fDim0-fDim1, col-fDim0-fDim1);
-    } else {
-        PanicButton();
+        return fK0.coeff(row, col);
+    } else if (row < fDim0 && col >= d01){ // Belongs to L0
+        return fL0.coeff(row, col-d01);
+    } else if (col < fDim0 && row >= d01){ // Belongs to L0T
+        return fL0T.coeff(row-d01, col);
+    } else if (row >= fDim0 && row < d01 && col >= fDim0 && col < d01){ // Belongs to K1
+        return fK1.coeff(row-fDim0, col-fDim0);
+    } else if (row >= fDim0 && row < d01 && col >= d01){ // Belongs to L1
+        return fL1.coeff(row-fDim0, col-d01);
+    } else if (col >= fDim0 && col < d01 && row >= d01){ // Belongs to L1T
+        return fL1T.coeff(row-d01, col-fDim0);
+    } else if (row >= d01 && col >= d01){ // Belongs to E
+        return fE.coeff(row-d01, col-d01);
     }
+    PanicButton();
+    return 0.;
 };
 
 void ArlequinMatRedEigen::AddValueRhs(int &row, REAL &val) {
@@ -197,9 +202,9 @@ REAL ArlequinMatRedEigen::GetValueRhs(int &row) {
         return fF1(row-fDim0, 0);
     } else if (row >= fDim0+fDim1){ // Belongs to G
         return fG(row-fDim0-fDim1, 0);
-    } else {
-        PanicButton();
-    }   
+    }
+    PanicButton();
+    return 0.;
 };
 
 void ArlequinMatRedEigen::AddValueSolution(int &row, REAL &val) {

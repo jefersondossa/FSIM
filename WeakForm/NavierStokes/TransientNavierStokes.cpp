@@ -286,14 +286,16 @@ void TransientNavierStokes::ComputeStiffness(int &index, IntPointData &data, Mat
 
                 Stiffness((DIM+1)*i+k,(DIM+1)*j+DIM) += Q_SUPG * WJ;
 
-                //PSPG stabilization
+                //PSPG stabilization: test function q_i (grad phi_i), trial velocity u_j (component k).
+                //The PSPG row is the momentum residual divided by the density (see ComputeResidual),
+                //so the mass term uses alpha_m/(gamma dt) without the density.
                 REAL G = data.fDPhiX0(k,i) * wSUPGj * this->tPSPG_ * fAlphaF;
-                REAL H = data.fDPhiX0(k,i) * shapeFj * tPSPG_ * DAM;
+                REAL H = data.fDPhiX0(k,i) * shapeFj * tPSPG_ * DAM / fDensity;
 
                 REAL Guu = 0.;
                 for (int m = DIM; m--; ) Guu += data.fDPhiX0(m,i) * duna_dx(m,k) * shapeFj * this->tPSPG_ * fAlphaF;
 
-                Stiffness((DIM+1)*j+DIM,(DIM+1)*i+k) += (G + Guu + H) * WJ;
+                Stiffness((DIM+1)*i+DIM,(DIM+1)*j+k) += (G + Guu + H) * WJ;
             }
             //PSPG stabilization
             REAL Q = 0.;
@@ -330,9 +332,25 @@ void TransientNavierStokes::ComputeResidual(int &index, IntPointData &data, VecD
     //Velocity Derivatives (nstate x dim <= 4 x 3)
     Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 4, 3> duna_dx = fAlphaF * data.fDSolDx + (1. - fAlphaF) * data.fDSolDxPrev;
     
-    //Mesh Velocity
-    VecDouble umesh_(fDimension), umeshPrev_(fDimension), umeshna_(fDimension);
-    umeshna_ = fAlphaF * umesh_ + (1. - fAlphaF) * umeshPrev_;
+    //Mesh Velocity: the mesh velocity is not available in IntPointData and ComputeStiffness
+    //linearizes the Eulerian form (umesh = 0), so the residual uses umesh = 0 as well
+    VecDouble umeshna_(fDimension);
+    umeshna_.setZero();
+
+    //Stabilization parameters from the current state (do not rely on ComputeStiffness having run)
+    GetStabilizationParameter(index, data);
+
+    //Acceleration at t_{n+alpha_m} (generalized-alpha), the quantity whose derivative
+    //rho*alpha_m/(gamma*dt) (DAM) is used for the mass terms in ComputeStiffness:
+    //  a_{n+1} = (u_{n+1} - u_n)/(gamma dt) + (gamma - 1)/gamma a_n   (as in UpdateTimeDerivatives)
+    //  a_{n+alpha_m} = a_n + alpha_m (a_{n+1} - a_n)
+    //data.fDSolDt holds a_n (updated only at the end of each time step)
+    VecDouble acel_(fDimension);
+    for (int k = 0; k < fDimension; k++){
+        const REAL an = data.fDSolDt[k];
+        const REAL an1 = (data.fSol[k] - data.fSolPrev[k]) / (fGamma * fTimeStep) + an * (fGamma - 1.) / fGamma;
+        acel_[k] = an + fAlphaM * (an1 - an);
+    }
 
     //Pressure
     REAL p_ = data.fSol[fDimension];
@@ -396,8 +414,8 @@ void TransientNavierStokes::ComputeResidual(int &index, IntPointData &data, VecD
         for (int k = fDimension; k--; ){
 
             //Mass + SUPG mass
-            REAL m = shapeFi * data.fDSolDt[k] * fDensity;
-            for (int l=fDimension; l--; ) m += (una_[l] - umeshna_[l]) * data.fDPhiX0(l,i) * data.fDSolDt[k] * tSUPG_ * fDensity;
+            REAL m = shapeFi * acel_[k] * fDensity;
+            for (int l=fDimension; l--; ) m += (una_[l] - umeshna_[l]) * data.fDPhiX0(l,i) * acel_[k] * tSUPG_ * fDensity;
                     
             //Viscosity
             REAL K = 0.;
@@ -421,18 +439,19 @@ void TransientNavierStokes::ComputeResidual(int &index, IntPointData &data, VecD
             //External force
             REAL F = forcingF[k] * shapeFi * fDensity;
             
-            Rhs[fDimension*i+k] += (-m -K - P - C - KLS + F) * WJ;
+            //Same DOF layout as ComputeStiffness: node-interleaved (u_1..u_DIM, p) per node
+            Rhs[(DIM+1)*i+k] += (-m -K - P - C - KLS + F) * WJ;
         }
 
         REAL Q = divrU * shapeFi;
         for (int l=fDimension; l--; ) Q += data.fDPhiX0(l,i) * data.fDSolDx(fDimension,l) * tPSPG_ / fDensity
-                                  + data.fDPhiX0(l,i) * data.fDSolDt[l] * tPSPG_ 
+                                  + data.fDPhiX0(l,i) * acel_[l] * tPSPG_ 
                                   - data.fDPhiX0(l,i) * forcingF[l] * tPSPG_;
         for (int k=fDimension; k--; )
             for (int l=fDimension; l--; )
                 Q += data.fDPhiX0(k,i) * (una_[l] - umeshna_[l]) * duna_dx(k,l) * tPSPG_;
 
-        Rhs[fDimension*nphi+i] += -Q * WJ;
+        Rhs[(DIM+1)*i+DIM] += -Q * WJ;
                             
     };
 };

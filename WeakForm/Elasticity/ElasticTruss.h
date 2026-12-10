@@ -10,11 +10,19 @@ protected:
     REAL       fYoungModulus;
     // Cross section area
     REAL       fArea;
+    // Storage for the matrix returned by ConstitutiveMatrix()
+    MatrixDouble fConstitutive;
+
+    /// @brief Adds the external (distributed) force contribution to the residual vector
+    /// @param index integration point index
+    /// @param data integration point data
+    /// @param Rhs residual vector
+    void ComputeExternalForce(int &index, IntPointData &data, VecDouble &Rhs);
 
 public:    
     /// @brief Elastic truss class constructor
     /// @param matid physical tag
-    /// @param dim problem dimension (2 or 3)
+    /// @param dim problem dimension (1, 2 or 3)
     /// @param young material Young modulus
     /// @param area cross section area
     ElasticTruss(int matid, int dim, REAL young, REAL area);

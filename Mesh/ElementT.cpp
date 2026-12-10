@@ -918,13 +918,12 @@ void ElementT<compshape>::ComputeError(VecDouble &errors){
     // their contribution to the error comes from the ElementEnriched objects.
     if (!fWeakForm) return;
 
-#ifdef DEBUG_BUILD
+    // Lower-dimensional (boundary) elements do not contribute to the error.
     if (fWeakForm->Dimension() != Mesh()->Dimension()) return;
     if (!fWeakForm->GetExactSolution()){
         std::cout << "Exact solution not set for material " << fWeakForm->Id() << std::endl;
         PanicButton();
     }
-#endif
 
     int DIM = compshape::Dimension;
     fIntegData.fA0Inv.resize(DIM,DIM);

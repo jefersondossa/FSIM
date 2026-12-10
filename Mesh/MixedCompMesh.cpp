@@ -27,13 +27,13 @@ void MixedCompMesh::CreateMixedConnects(){
     int nEl0 = fMeshVector[0]->NElements();
     int nEl1 = fMeshVector[1]->NElements();
 
-#ifdef DEBUG_BUILD
-    if (nEl0 != nEl1) {
-        std::cout << "nEl0: " << nEl0 << " nEl1: " << nEl1 << std::endl;
-        std::cout << "Error: The number of elements in the meshes must be the same." << std::endl;
-        PanicButton();
+    for (int ispace = 1; ispace < fNSpaces; ispace++){
+        if (fMeshVector[ispace]->NElements() != nEl0) {
+            std::cout << "nEl0: " << nEl0 << " nEl" << ispace << ": " << fMeshVector[ispace]->NElements() << std::endl;
+            std::cout << "Error: The number of elements in the meshes must be the same." << std::endl;
+            PanicButton();
+        }
     }
-#endif
     
     this->SetNumElements(nEl0);
 
@@ -47,13 +47,15 @@ void MixedCompMesh::CreateMixedConnects(){
             elvector[ispaces] = fMeshVector[ispaces]->ElementVec()[iel];
         }
 
-#ifdef DEBUG_BUILD
+        // Empty positions (e.g. removed elements) must be skipped in every build:
+        // this check used to exist only in debug builds (segfault in release).
         if (!elvector[0]) continue;
-        if (elvector[0]->Reference()->Index() != elvector[0]->Reference()->Index()) {
-            std::cout << "Error: The reference element of the subelements must be the same." << std::endl;
-            PanicButton();
+        for (int ispaces = 1; ispaces < fNSpaces; ispaces++){
+            if (!elvector[ispaces] || elvector[ispaces]->Reference()->Index() != elvector[0]->Reference()->Index()) {
+                std::cout << "Error: The reference element of the subelements must be the same." << std::endl;
+                PanicButton();
+            }
         }
-#endif  
         int matid = elvector[0]->Reference()->Material();
         ElementMixed *fMixedEl = new ElementMixed(iel, elvector, this, this->Material(matid));
         int connsize = 0;

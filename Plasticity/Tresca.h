@@ -10,9 +10,12 @@ class Tresca : public PlasticityModel
 private:
     enum ETrescaDirection{EMainPlane, ERightCorner, ELeftCorner};
     //The principal stresses
-    REAL fS1, fS2, fS3;
+    //The principal deviatoric stresses (trial values after YieldFunction, updated values after PlasticMultiplier)
+    REAL fS1 = 0., fS2 = 0., fS3 = 0.;
+    //The trial principal deviatoric stresses (sorted: fS1Trial >= fS2Trial >= fS3Trial)
+    REAL fS1Trial = 0., fS2Trial = 0., fS3Trial = 0.;
     std::vector<MatrixDouble> fEigenprojections;
-    ETrescaDirection fReturnDirection;
+    ETrescaDirection fReturnDirection = EMainPlane;
 
 public:
     /// @brief Linear hardening plasticity model constructor

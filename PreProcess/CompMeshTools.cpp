@@ -137,7 +137,7 @@ bool CompMeshTools::searchNodeCorrespondence(VecDouble &x, CompMesh *cmesh, int 
             for (int k = 0; k < DIM; k++)x_[k] += xint[k] * integdata.fPhi[i];
         };
 
-        error = std::sqrt(deltaXsi[0]*deltaXsi[0] + deltaXsi[1]*deltaXsi[1]);
+        error = deltaXsi.norm();
     };
     
     REAL t1 = -1.e-2;

@@ -15,154 +15,89 @@ void ReserveMonomodelEntries(Analysis *fAnalysis, int mesh){
     }
     fAnalysis->GlobalMatrix()->ReserveMatrixEntries(nEntries);
 }
+// Global equation of every local DOF of an element. Local DOFs are ordered connect by
+// connect, and inside a connect shape-major: local = offset + ishape*nstate + istate;
+// the matching global equation is startDOF + seqnum + ishape*nstate + istate.
+// Connects without DOFs (nstate*nshape == 0) take no local positions.
+void ElementGlobalDofs(Element *el, int startDOF, std::vector<int> &dofs){
+    dofs.clear();
+    for (Connect *c : el->getConnectivity()){
+        const int nstate = c->GetNStateVariables();
+        const int nshape = c->GetNShapeFunctions();
+        if (nstate*nshape == 0) continue;
+        const int first = startDOF + c->GetSequenceNumber();
+        for (int k = 0; k < nshape*nstate; k++) dofs.push_back(first + k);
+    }
+}
 } // namespace
 
 void Assemble::Monomodel(Analysis *fAnalysis, int mesh, int startDOF){
     std::cout << "Assembling..." << std::endl;
     ReserveMonomodelEntries(fAnalysis, mesh);
 
-    for (int jel = 0; jel < fAnalysis->MeshVector()[mesh]->NElements(); jel++){   
-        // if (fAnalysis->MeshVector()[mesh]->part_elem[jel] == 0) {
-            //Compute Element matrix
-            Element* el = fAnalysis->MeshVector()[mesh]->ElementVec()[jel];
-            if (!el) continue;
-            VecInt connec = el -> getConnectivityIndices();
-            std::vector<Connect* > connectivity = el -> getConnectivity();
-            int nLocDOF = el->NLocDOF(); 
-            int nConnects = connec.size();
+    std::vector<int> dofs;
+    MatrixDouble matrix;
+    VecDouble rhs;
+    for (Element *el : fAnalysis->MeshVector()[mesh]->ElementVec()){
+        if (!el) continue;
+        const int nLocDOF = el->NLocDOF();
+        if (nLocDOF == 0) continue;
 
-            if (nLocDOF == 0) continue;
+        matrix.setZero(nLocDOF,nLocDOF);
+        rhs.setZero(nLocDOF);
+        el->ComputeElContribution(matrix,rhs);
 
-            MatrixDouble matrix(nLocDOF,nLocDOF);
-            matrix.setZero();
-            VecDouble rhs(nLocDOF);
-            rhs.setZero();
-
-            fAnalysis->MeshVector()[mesh]->ElementVec()[jel] -> ComputeElContribution(matrix,rhs);
-
-            //Disperse local contributions into the global matrix
-            //Stiffness matrix
-            int shapeicount = 0;
-            for (int i=0; i<nConnects; i++){
-                // int nstatei = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[i]]->GetNStateVariables();
-                int nstatei = connectivity[i]->GetNStateVariables();
-                int nshapei = connectivity[i]->GetNShapeFunctions();
-                
-                int seqnumi = connectivity[i]->GetSequenceNumber();
-                if (nstatei*nshapei == 0) continue;
-                int shapejcount = 0;
-                for (int j=0; j<nConnects; j++){
-                    int nstatej = connectivity[j]->GetNStateVariables();
-                    int nshapej = connectivity[j]->GetNShapeFunctions();
-                    
-                    int seqnumj = connectivity[j]->GetSequenceNumber();
-                    if (nstatej*nshapej == 0) continue;
-                    for (int istate = 0; istate < nstatei; istate++){
-                        for (int jstate = 0; jstate < nstatej; jstate++){
-                            for (int ishape = 0; ishape < nshapei; ishape++){
-                                for (int jshape = 0; jshape < nshapej; jshape++){
-                                    int dof_i = startDOF + seqnumi + istate;
-                                    int dof_j = startDOF + seqnumj + jstate;
-                                    int locdofi = shapeicount+istate+ishape;
-                                    int locdofj = shapejcount+jstate+jshape; 
-                                    fAnalysis->GlobalMatrix()->AddValueMatrix(dof_i,dof_j,matrix(locdofi,locdofj)); 
-                                }
-                            } 
-                        }
-                    }
-                    shapejcount += nshapej*nstatej;
-                };
-                //Rhs vector
-                for (int istate = 0; istate < nstatei; istate++){
-                    for (int ishape = 0; ishape < nshapei; ishape++){
-                        int dof_i = startDOF + seqnumi + istate;
-                        int locdofi = shapeicount+istate+ishape;
-                        fAnalysis->GlobalMatrix()->AddValueRhs(dof_i,rhs[locdofi]);
-                    }
-                }
-                shapeicount += nshapei*nstatei;
-            };
-        // };
-        // std::cout << "Element << " << jel << ", Type = " << fAnalysis->MeshVector()[mesh]->ElementVec()[jel]->PrintType() << std::endl;
-        // fAnalysis->GlobalMatrix()->PrintRhs();
-    }; //Elements
+        ElementGlobalDofs(el, startDOF, dofs);
+        const int n = static_cast<int>(dofs.size());
+        for (int i = 0; i < n; i++){
+            for (int j = 0; j < n; j++){
+                fAnalysis->GlobalMatrix()->AddValueMatrix(dofs[i],dofs[j],matrix(i,j));
+            }
+            fAnalysis->GlobalMatrix()->AddValueRhs(dofs[i],rhs[i]);
+        }
+    }
 }
 
 void Assemble::MonomodelMatrix(Analysis *fAnalysis, int mesh, int startDOF){
     ReserveMonomodelEntries(fAnalysis, mesh);
-    for (int jel = fAnalysis->MeshVector()[mesh]->NElements(); jel-- ;){   
-        // if (fAnalysis->MeshVector()[mesh]->part_elem[jel] == 0) {
-            //Compute Element matrix
-            Element* el = fAnalysis->MeshVector()[mesh]->ElementVec()[jel];
-            VecInt connec = el -> getConnectivityIndices();
-            int nLocDOF = el->NLocDOF(); 
-            int nConnects = connec.size();
 
-            if (nLocDOF == 0) continue;
+    std::vector<int> dofs;
+    MatrixDouble matrix;
+    for (Element *el : fAnalysis->MeshVector()[mesh]->ElementVec()){
+        if (!el) continue;
+        const int nLocDOF = el->NLocDOF();
+        if (nLocDOF == 0) continue;
 
-            MatrixDouble matrix(nLocDOF,nLocDOF);
-            matrix.setZero();
+        matrix.setZero(nLocDOF,nLocDOF);
+        el->ComputeElContribution(matrix);
 
-            fAnalysis->MeshVector()[mesh]->ElementVec()[jel] -> ComputeElContribution(matrix);
-
-            //Disperse local contributions into the global matrix
-            //Stiffness matrix
-            for (int i=0; i<nConnects; i++){
-                int nstatei = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[i]]->GetNStateVariables();
-                int nshapei = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[i]]->GetNShapeFunctions();
-                if (nstatei*nshapei == 0) continue;
-                for (int j=0; j<nConnects; j++){
-                    int nstatej = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[j]]->GetNStateVariables();
-                    int nshapej = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[j]]->GetNShapeFunctions();
-                    if (nstatej*nshapej == 0) continue;
-                    for (int istate = 0; istate < nstatei; istate++){
-                        for (int ishape = 0; ishape < nshapei; ishape++){
-                            for (int jshape = 0; jshape < nshapej; jshape++){
-                                for (int jstate = 0; jstate < nstatej; jstate++){
-                                    int dof_i = startDOF + nstatei * (connec[i]+ishape) + istate;
-                                    int dof_j = startDOF + nstatej * (connec[j]+jshape) + jstate; 
-                                    fAnalysis->GlobalMatrix()->AddValueMatrix(dof_i,dof_j,matrix(nstatei*(i+ishape)+istate,nstatej*(j+jshape)+jstate)); 
-                                }
-                            } 
-                        }
-                    }
-                };
-            };
-        // };
-    }; //Elements
+        ElementGlobalDofs(el, startDOF, dofs);
+        const int n = static_cast<int>(dofs.size());
+        for (int i = 0; i < n; i++){
+            for (int j = 0; j < n; j++){
+                fAnalysis->GlobalMatrix()->AddValueMatrix(dofs[i],dofs[j],matrix(i,j));
+            }
+        }
+    }
 }
 
 void Assemble::MonomodelVector(Analysis *fAnalysis, int mesh, int startDOF){
-    for (int jel = fAnalysis->MeshVector()[mesh]->NElements(); jel-- ;){   
-        // if (fAnalysis->MeshVector()[mesh]->part_elem[jel] == 0) {
-            //Compute Element matrix
-            Element* el = fAnalysis->MeshVector()[mesh]->ElementVec()[jel];
-            VecInt connec = el -> getConnectivityIndices();
-            int nLocDOF = el->NLocDOF(); 
-            int nConnects = connec.size();
+    std::vector<int> dofs;
+    VecDouble rhs;
+    for (Element *el : fAnalysis->MeshVector()[mesh]->ElementVec()){
+        if (!el) continue;
+        const int nLocDOF = el->NLocDOF();
+        if (nLocDOF == 0) continue;
 
-            if (nLocDOF == 0) continue;
-            VecDouble rhs(nLocDOF);
-            rhs.setZero();
+        rhs.setZero(nLocDOF);
+        el->ComputeElContribution(rhs);
 
-            fAnalysis->MeshVector()[mesh]->ElementVec()[jel] -> ComputeElContribution(rhs);
-        
-            //Disperse local contributions into the global matrix
-            //Stiffness matrix
-            for (int i=0; i<nConnects; i++){
-                int nstatei = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[i]]->GetNStateVariables();
-                int nshapei = fAnalysis->MeshVector()[mesh]->ConnectVec()[connec[i]]->GetNShapeFunctions();
-                if (nstatei*nshapei == 0) continue;
-                //Rhs vector
-                for (int istate = 0; istate < nstatei; istate++){
-                    for (int ishape = 0; ishape < nshapei; ishape++){
-                        int dof_i = startDOF + nstatei * (connec[i]+ishape) + istate;
-                        fAnalysis->GlobalMatrix()->AddValueRhs(dof_i,rhs[nstatei*i+istate]);
-                    }
-                }
-            };
-        // };
-    }; //Elements
+        ElementGlobalDofs(el, startDOF, dofs);
+        const int n = static_cast<int>(dofs.size());
+        for (int i = 0; i < n; i++){
+            fAnalysis->GlobalMatrix()->AddValueRhs(dofs[i],rhs[i]);
+        }
+    }
 }
 
 

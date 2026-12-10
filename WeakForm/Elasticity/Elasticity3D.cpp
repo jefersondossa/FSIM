@@ -223,6 +223,23 @@ int Elasticity3D::NSolutionVariables(int var) const{
     }
 };
 
+namespace {
+// Voigt stress (xx, yy, zz, yz, xz, xy) from a displacement gradient G(i,j) = du_i/dx_j,
+// using the same Voigt ordering as the B matrix and fConstitutiveMatrix (engineering shear strains)
+template<class TGrad>
+Vector6R VoigtStress(const MatrixDouble &D6, const TGrad &G){
+    Vector6R epsilon;
+    epsilon[0] = G(0,0);
+    epsilon[1] = G(1,1);
+    epsilon[2] = G(2,2);
+    epsilon[3] = G(2,1)+G(1,2);
+    epsilon[4] = G(0,2)+G(2,0);
+    epsilon[5] = G(0,1)+G(1,0);
+    const Matrix6R D = D6;
+    return D * epsilon;
+}
+}
+
 void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Displacement
@@ -235,34 +252,19 @@ void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Sigma X
     if (var == 2){
-        VecDouble epsilon(3);
-        epsilon[0] = data.fDSolDx(0,0);
-        epsilon[1] = data.fDSolDx(1,1);
-        epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[0];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, data.fDSolDx)[0];
         return;
     };
 
     //Sigma Y
     if (var == 3){
-        VecDouble epsilon(3);
-        epsilon[0] = data.fDSolDx(0,0);
-        epsilon[1] = data.fDSolDx(1,1);
-        epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[1];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, data.fDSolDx)[1];
         return;
     };
 
     //Tau XY
     if (var == 4){
-        VecDouble epsilon(3);
-        epsilon[0] = data.fDSolDx(0,0);
-        epsilon[1] = data.fDSolDx(1,1);
-        epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[2];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, data.fDSolDx)[5];
         return;
     };
 
@@ -284,6 +286,7 @@ void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
 
     VecDouble forcingF(fDimension);
+    forcingF.setZero();
     VecDouble x_ = data.fX;
     if (fForceFunction) fForceFunction(x_,forcingF);
 
@@ -301,34 +304,19 @@ void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
     
     //Exact Sigma X
     if (var == 9){
-        VecDouble epsilon(3);
-        epsilon[0] = gradDisp(0,0);
-        epsilon[1] = gradDisp(1,1);
-        epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[0];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, gradDisp)[0];
         return;
     };
 
     //Exact Sigma Y
     if (var == 10){
-        VecDouble epsilon(3);
-        epsilon[0] = gradDisp(0,0);
-        epsilon[1] = gradDisp(1,1);
-        epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[1];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, gradDisp)[1];
         return;
     };
 
     //Exact Tau XY
     if (var == 11){
-        VecDouble epsilon(3);
-        epsilon[0] = gradDisp(0,0);
-        epsilon[1] = gradDisp(1,1);
-        epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
-        Sol[0] = sigma[2];
+        Sol[0] = VoigtStress(fConstitutiveMatrix, gradDisp)[5];
         return;
     };
 
@@ -352,7 +340,7 @@ void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
     if (var == 15){
         Sol[0] = forcingF[0];
         Sol[1] = forcingF[1];
-        Sol[2] = 0.;
+        Sol[2] = forcingF[2];
         return;
     };
 

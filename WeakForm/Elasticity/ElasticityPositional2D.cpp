@@ -28,10 +28,56 @@ ElasticityPositional2D::ElasticityPositional2D(int matid, REAL young, REAL poiss
         fConstitutiveMatrix(1,0) = prop1*fPoissonRatio;
         fConstitutiveMatrix(2,2) = prop3;
     }
-    SPKStress.resize(2,2);
-    SPKStress.setZero();
-    
 };
+
+Matrix2R ElasticityPositional2D::SPKStress(const SmallMatR &dy_dx) const{
+    //Green-Lagrange strain tensor
+    Matrix2R E;
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+            E(i,j) = 0.5 * (dy_dx(0,i) * dy_dx(0,j) + dy_dx(1,i) * dy_dx(1,j));
+    E(0,0) -= 0.5; E(1,1) -= 0.5;
+
+    const Matrix3R D = fConstitutiveMatrix;
+
+    Vector3R EAux;
+    EAux[0] = E(0,0);
+    EAux[1] = E(1,1);
+    EAux[2] = E(0,1);
+
+    const Vector3R stress = D * EAux;
+    Matrix2R S;
+    S(0,0) = stress[0];
+    S(1,1) = stress[1];
+    S(0,1) = S(1,0) = stress[2];
+    return S;
+}
+
+template<class TStress>
+void ElasticityPositional2D::SubtractInternalForce(IntPointData &data, const TStress &S, VecDouble &Rhs) const{
+    // fDPhiX0 is (dim x nphi): dphi_dx(a,i) = d phi_a / d x_i
+    auto dphi_dx = data.fDPhiX0.transpose();
+    int nphi = data.fPhi.size();
+    const REAL j0 = data.fJacA0;
+
+    //dy_dx
+    const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
+
+    //element rhs vector
+    for (int a = 0; a < nphi; a++){
+        for (int k = 0; k < fDimension; k++){
+            //internal force: S : dE/dy_ak
+            REAL f = 0.0;
+            for (int i = 0; i < fDimension; i++)
+                for (int j = 0; j < fDimension; j++){
+                    const REAL dE_dyak = 0.5 * (dphi_dx(a,i) * dy_dx(k,j) + dy_dx(k,i) * dphi_dx(a,j));
+                    f += S(i,j) * dE_dyak;
+                }
+
+            Rhs[2 * a + k] -= f * data.fWeight * j0 * fThickness;
+        }
+    }
+}
 
 void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
     if (!data.fNeedsDSol){
@@ -49,24 +95,11 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
     //dy_dx (deformation gradient)
     const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
 
-    //Green-Lagrange strain tensor
-    SmallMatR E(fDimension,fDimension);
-    for (int i = 0; i < fDimension; i++)
-        for (int j = 0; j < fDimension; j++)
-            E(i,j) = 0.5 * (dy_dx(0,i) * dy_dx(0,j) + dy_dx(1,i) * dy_dx(1,j));
-    E(0,0) -= 0.5; E(1,1) -= 0.5;
+    //Second Piola-Kirchhoff stress at the current configuration
+    const Matrix2R S = SPKStress(dy_dx);
 
     const Matrix3R D = fConstitutiveMatrix;
-
-    Vector3R EAux;
-    EAux[0] = E(0,0);
-    EAux[1] = E(1,1);
-    EAux[2] = E(0,1);
-
-    Vector3R stress = D * EAux;
-    SPKStress(0,0) = stress[0];
-    SPKStress(1,1) = stress[1];
-    SPKStress(0,1) = SPKStress(1,0) = stress[2];
+    Vector3R stress;
 
     //element rhs vector
     for (int a = 0; a < nphi; a++){
@@ -111,7 +144,7 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
                     REAL e = 0.0;
                     for (int i = 0; i < fDimension; i++)
                         for (int j = 0; j < fDimension; j++)
-                            e += dS_dybl(i,j) * dE_dyak(i,j) + SPKStress(i,j) * d2E_dyakbl(i,j);
+                            e += dS_dybl(i,j) * dE_dyak(i,j) + S(i,j) * d2E_dyakbl(i,j);
 
                     //mass matrix
                     REAL m = 0.;
@@ -128,65 +161,19 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
 
 void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 
-    auto dphi_dx = data.fDPhiX0.transpose();
-    int nphi = data.fPhi.size();
-    //COMPUTE A1
-    auto j0 = data.fJacA0;
-
-    //dy_dx
+    // The stress is computed here from the current configuration, so the residual
+    // does not depend on state left behind by ComputeStiffness
     const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
-
-    //element rhs vector
-    for (int a = 0; a < nphi; a++){
-        for (int k = 0; k < fDimension; k++){
-            SmallMatR dE_dyak(fDimension,fDimension);
-            dE_dyak.setZero();
-            for (int i = 0; i < fDimension; i++)
-                for (int j = 0; j < fDimension; j++)
-                    dE_dyak(i,j) = 0.5 * (dphi_dx(a,i) * dy_dx(k,j) + dy_dx(k,i) * dphi_dx(a,j));
-            
-            //internal force
-            REAL f = 0.0;
-            for (int i = 0; i < fDimension; i++)
-                for (int j = 0; j < fDimension; j++)
-                    f += SPKStress(i,j) * dE_dyak(i,j);
-
-            Rhs[2 * a + k] -= f * data.fWeight * j0 * fThickness;
-        }
-    }
+    const Matrix2R S = SPKStress(dy_dx);
+    SubtractInternalForce(data, S, Rhs);
 };
 
 
 void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs, Tensor3D &Stress){
 
-    const MatrixDouble &dphi_dx = data.fDPhiX0;
-    int nphi = data.fPhi.size();
-    //COMPUTE A1
-    auto j0 = data.fJacA0;
-
-    //dy_dx
-    const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
-
-    MatrixDouble matStress = Stress.MatrixForm();
-
-    //element rhs vector
-    for (int a = 0; a < nphi; a++){
-        for (int k = 0; k < fDimension; k++){
-            SmallMatR dE_dyak(fDimension,fDimension);
-            dE_dyak.setZero();
-            for (int i = 0; i < fDimension; i++)
-                for (int j = 0; j < fDimension; j++)
-                    dE_dyak(i,j) = 0.5 * (dphi_dx(a,i) * dy_dx(k,j) + dy_dx(k,i) * dphi_dx(a,j));
-            
-            //internal force
-            REAL f = 0.0;
-            for (int i = 0; i < fDimension; i++)
-                for (int j = 0; j < fDimension; j++)
-                    f += matStress(i,j) * dE_dyak(i,j);
-
-            Rhs[2 * a + k] -= f * data.fWeight * j0;
-        }
-    }
+    // Same internal force as the overload above, with the stress given by the caller
+    const MatrixDouble matStress = Stress.MatrixForm();
+    SubtractInternalForce(data, matStress, Rhs);
 };
 
 void ElasticityPositional2D::ComputeError(IntPointData &data, VecDouble &errors){

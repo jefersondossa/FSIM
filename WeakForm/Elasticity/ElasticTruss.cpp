@@ -11,6 +11,13 @@ ElasticTruss::ElasticTruss(int matid, int dim, REAL young, REAL area) : WeakForm
 };
 
 
+// Fills the unit tangent vector of the (straight) truss axis, t[d] = dx_d/dxi / |dx/dxi|,
+// for the first dim spatial components (the others are set to zero).
+static inline void TrussTangent(const IntPointData &data, int dim, Vector3R &t){
+    t.setZero();
+    for (int d = 0; d < dim; d++) t[d] = data.fAxes0(d,0) / data.fJacA0;
+}
+
 void ElasticTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
     if (!data.fNeedsDSol || !data.fNeedsSol){
         data.fNeedsDSol = true;
@@ -24,91 +31,72 @@ void ElasticTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
     REAL elementLenght = 2.*data.fJacA0;
     REAL K = fYoungModulus * fArea / elementLenght;
 
-
     const int ndof = fDimension*nphi;
     if (ndof > kMaxStrainCols){
         std::cout << "ElasticTruss::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
         PanicButton();
     }
-    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 3, kMaxStrainCols> matB(fDimension,ndof);
-    matB.setZero();
-    REAL cosa = data.fAxes0(0,0) / data.fJacA0;
-    REAL sina = data.fAxes0(1,0) / data.fJacA0;
-    REAL check = sina*sina+cosa*cosa;
+    Vector3R t;
+    TrussTangent(data, fDimension, t);
+
+    // Global strain-displacement vector: b[fDimension*j+d] = t[d] * dphi_j/ds
+    // (axial strain = b . u), so K = EA * b b^T * WJ
+    Eigen::Matrix<REAL, Eigen::Dynamic, 1, Eigen::ColMajor, kMaxStrainCols, 1> b(ndof);
     for (int j = 0; j < nphi; j++){
-        // for (int i = 0; i < fDimension; i++){
-            matB(0,fDimension*j) = data.fDPhiX0(0,j);
-        // }
-    }
-    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RB(ndof,fDimension);
-    RB.setZero();
-    for (int j = 0; j < nphi; j++){
-        for (int k = 0; k < fDimension; k++){
-            RB(2*j  ,k) = cosa*matB(k,2*j) - sina*matB(k,2*j+1);
-            RB(2*j+1,k) = sina*matB(k,2*j) + cosa*matB(k,2*j+1);
+        for (int d = 0; d < fDimension; d++){
+            b[fDimension*j+d] = t[d]*data.fDPhiX0(0,j);
         }
     }
-    // std::cout << "matB =\n"<< matB << std::endl;
-    // std::cout << "rotation =\n"<< rotation << std::endl;
-    // std::cout << "K =\n"<< rotation * matB.transpose() * matB * rotation.transpose() << std::endl;
-    const Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RBs = RB * (WJ * elementLenght * K);
-    Stiffness.topLeftCorner(ndof, ndof).noalias() += RB * RBs.transpose();
+    const Eigen::Matrix<REAL, Eigen::Dynamic, 1, Eigen::ColMajor, kMaxStrainCols, 1> bs = b * (WJ * elementLenght * K);
+    Stiffness.topLeftCorner(ndof, ndof).noalias() += b * bs.transpose();
 
+}
+
+void ElasticTruss::ComputeExternalForce(int &index, IntPointData &data, VecDouble &Rhs){
+    int nphi = data.fPhi.size();
+    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+    if (!fForceFunction) return;
+    VecDouble forcingF(fDimension);
+    forcingF.setZero();
+    VecDouble x_ = data.fX;
+    fForceFunction(x_,forcingF);
+
+    for (int i = nphi; i--; ){
+        REAL shapeFi = data.fPhi[i];
+        for (int d = 0; d < fDimension; d++){
+            REAL F = forcingF[d] * shapeFi;
+            Rhs[fDimension*i+d] += F * WJ;
+        }
+    };
 }
 
 void ElasticTruss::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 
     int nphi = data.fPhi.size();
-    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
-    auto force = fForceFunction;
-    VecDouble forcingF(fDimension);
-    forcingF.setZero();
-    VecDouble x_ = data.fX;
-    if (force) force(x_,forcingF);
-    
-    REAL elementLenght = 2.*data.fJacA0;
-    REAL K = fYoungModulus * fArea / elementLenght;
-
     const int ndof = fDimension*nphi;
     if (ndof > kMaxStrainCols){
         std::cout << "ElasticTruss::ComputeResidual: increase kMaxStrainCols (DenseEigen.h)\n";
         PanicButton();
     }
-    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 3, kMaxStrainCols> matB(fDimension,ndof);
-    matB.setZero();
-    REAL cosa = data.fAxes0(0,0) / data.fJacA0;
-    REAL sina = data.fAxes0(1,0) / data.fJacA0;
-    REAL check = sina*sina+cosa*cosa;
-    for (int j = 0; j < nphi; j++){
-        // for (int i = 0; i < fDimension; i++){
-            matB(0,fDimension*j) = data.fDPhiX0(0,j);
-        // }
-    }
-    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RB(ndof,fDimension);
-    RB.setZero();
-    for (int j = 0; j < nphi; j++){
-        for (int k = 0; k < fDimension; k++){
-            RB(2*j  ,k) = cosa*matB(k,2*j) - sina*matB(k,2*j+1);
-            RB(2*j+1,k) = sina*matB(k,2*j) + cosa*matB(k,2*j+1);
+
+    // Legacy 2D term, kept unchanged: it vanishes when the solution is zero (as in
+    // the single linear solve this weak form is used with), but it is NOT the
+    // internal force (-b * EA * (b . u)). It is not extended to 1D/3D.
+    if (fDimension == 2){
+        REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+        REAL elementLenght = 2.*data.fJacA0;
+        REAL K = fYoungModulus * fArea / elementLenght;
+        REAL cosa = data.fAxes0(0,0) / data.fJacA0;
+        REAL sina = data.fAxes0(1,0) / data.fJacA0;
+        const REAL solWJ = (-data.fDSolDx(1,0)*sina) * (WJ * elementLenght * K);
+        for (int j = 0; j < nphi; j++){
+            Rhs[2*j  ] += cosa*data.fDPhiX0(0,j) * solWJ;
+            Rhs[2*j+1] += sina*data.fDPhiX0(0,j) * solWJ;
         }
     }
 
-    Eigen::Matrix<REAL,2,1> sol;// = data.fSol;
-    sol[0] = -data.fDSolDx(1,0)*sina;
-    sol[1] = +data.fDSolDx(0,0)*cosa;
-
-    // std::cout << "rotation =\n"<< rotation << std::endl;
-    const Eigen::Matrix<REAL,2,1> solWJ = sol * (WJ * elementLenght * K);
-    Rhs.head(ndof).noalias() += RB * solWJ;
-
-    for (int i = nphi; i--; ){
-        REAL shapeFi = data.fPhi[i];
-        //External force
-        REAL Fx = forcingF[0] * shapeFi;
-        REAL Fy = forcingF[1] * shapeFi;
-        Rhs[2*i  ] += Fx * WJ;
-        Rhs[2*i+1] += Fy * WJ;
-    };
+    //External force
+    ComputeExternalForce(index,data,Rhs);
     // std::cout << "RHS = " << Rhs << std::endl;
     
 };
@@ -213,24 +201,20 @@ int ElasticTruss::NSolutionVariables(int var) const{
 
 void ElasticTruss::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
-    REAL cosa = data.fAxes0(0,0) / data.fJacA0;
-    REAL sina = data.fAxes0(1,0) / data.fJacA0;
+    Vector3R t;
+    TrussTangent(data, fDimension, t);
 
-    Eigen::Matrix<REAL,4,1> nodalSol;
+    // Axial strain from the two vertex nodes: (u_1 - u_0) . t / L
     auto &connect = data.fElement->getConnectivity();
-    for (int i = 0; i < 2; i++){
-        nodalSol[2*i  ] = connect[i]->GetSolution(0);
-        nodalSol[2*i+1] = connect[i]->GetSolution(1);
-    }
     REAL elementLenght = 2.*data.fJacA0;
-
-    REAL strain = (nodalSol[2]-nodalSol[0])*cosa/elementLenght + (nodalSol[3]-nodalSol[1])*sina/elementLenght;
+    REAL strain = 0.;
+    for (int d = 0; d < fDimension; d++){
+        strain += (connect[1]->GetSolution(d)-connect[0]->GetSolution(d))*t[d]/elementLenght;
+    }
 
     //Displacement
     if (var == 1){
-        Sol[0] = data.fSol[0];
-        Sol[1] = data.fSol[1];
-        Sol[2] = 0.;
+        for (int d = 0; d < 3; d++) Sol[d] = d < fDimension ? data.fSol[d] : 0.;
         return;
     };
 
@@ -261,15 +245,13 @@ void ElasticTruss::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Exact Displacement
     if (var == 3){
-        Sol[0] = disp[0];
-        Sol[1] = disp[1];
-        Sol[2] = 0.;
+        for (int d = 0; d < 3; d++) Sol[d] = d < fDimension ? disp[d] : 0.;
         return;
     };
 }; 
 
 MatrixDouble &ElasticTruss::ConstitutiveMatrix(){
-    MatrixDouble constitutive(1,1);
-    constitutive(0,0) = fYoungModulus;
-    return constitutive;
+    fConstitutive.resize(1,1);
+    fConstitutive(0,0) = fYoungModulus;
+    return fConstitutive;
 }

@@ -178,6 +178,8 @@ public:
 
     virtual MatrixDouble &ConstitutiveMatrix(){
         PanicButton();
+        static MatrixDouble dummy; // never reached: PanicButton throws
+        return dummy;
     }
 
     void SetNStateVariables(int nst){

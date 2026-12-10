@@ -14,10 +14,20 @@ protected:
     REAL fPoissonRatio;
     // Constitutive matrix
     MatrixDouble fConstitutiveMatrix;
-    //Second Piola Kirchhoff Stress
-    MatrixDouble SPKStress;
 
     REAL fThickness = 1.0;
+
+    /// @brief Second Piola-Kirchhoff stress (Saint-Venant-Kirchhoff) for a given deformation gradient
+    /// @param dy_dx deformation gradient A1 * A0^-1
+    /// @return 2x2 second Piola-Kirchhoff stress tensor
+    Matrix2R SPKStress(const SmallMatR &dy_dx) const;
+
+    /// @brief Subtracts the internal force vector int(S : dE/dy) from Rhs
+    /// @param data integration point data
+    /// @param S second Piola-Kirchhoff stress (only the 2x2 in-plane block is used)
+    /// @param Rhs residual vector
+    template<class TStress>
+    void SubtractInternalForce(IntPointData &data, const TStress &S, VecDouble &Rhs) const;
 
 public:
     //Positional elasticity 2D constructor

@@ -24,8 +24,9 @@ void TransientElasticTruss::ComputeStiffness(int &index, IntPointData &data, Mat
             for (size_t i = 0; i < nphi; i++){
                 for (size_t j = 0; j < nphi; j++){
                     const REAL mass = data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
-                    Stiffness(2*i  ,2*j  ) += c * mass;
-                    Stiffness(2*i+1,2*j+1) += c * mass;
+                    for (int d = 0; d < fDimension; d++){
+                        Stiffness(fDimension*i+d,fDimension*j+d) += c * mass;
+                    }
                 }
             }
         }
@@ -37,30 +38,33 @@ void TransientElasticTruss::ComputeStiffness(int &index, IntPointData &data, Mat
     }
 }
 
+// Linear Newmark scheme written for the total displacement at t_{n+1}
+// (TransientAnalysis with linear = true: the connect solution is overwritten by
+// the solution of the system):
+//   (K + c M) u_{n+1} = F_{n+1} + M (u_n/(beta dt^2) + v_n/(beta dt) + (1/(2 beta)-1) a_n)
+//                     + C (gamma/(beta dt) u_n + (gamma/beta-1) v_n + dt (gamma/(2 beta)-1) a_n),
+// with M = rho A int(phi phi), C = damping * M and data.fSol = u_n at assembly time.
+// The elastic internal force K u_{n+1} is on the left hand side, so it must not
+// appear here.
 void TransientElasticTruss::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
-    VecDouble Residual(Rhs.size());
-    Residual.setZero();
-    ElasticTruss::ComputeResidual(index,data,Residual);
+    //External force F_{n+1}
+    ElasticTruss::ComputeExternalForce(index,data,Rhs);
     
-    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index] * fArea;
     int nphi = data.fPhi.size();
     const VecDouble &vel = data.fDSolDt;
     const VecDouble &acel = data.fDSolDDt;
     const VecDouble &disp = data.fSol;
 
     for (size_t i = 0; i < nphi; i++){
-        Rhs[2*i  ] += (disp[0]/(fBeta * fTimeStep * fTimeStep) + 
-                       vel[0]/(fBeta*fTimeStep) + 
-                       (1./(2.*fBeta)-1.) * acel[0]) * data.fPhi[i] * fDensity * WJ +
-                       (disp[0]*fGamma/(fBeta * fTimeStep) +
-                       vel[0] * (fGamma/fBeta - 1.) +
-                       acel[0] * fTimeStep * (fGamma/(2.*fBeta)-1.)) * data.fPhi[i] * fDensity * fDamping * WJ;
-        Rhs[2*i+1] += (disp[1]/(fBeta * fTimeStep * fTimeStep) + 
-                       vel[1]/(fBeta*fTimeStep) + 
-                       (1./(2.*fBeta)-1.) * acel[1]) * data.fPhi[i] * fDensity * WJ +
-                       (disp[1]*fGamma/(fBeta * fTimeStep) +
-                       vel[1] * (fGamma/fBeta - 1.) +
-                       acel[1] * fTimeStep * (fGamma/(2.*fBeta)-1.)) * data.fPhi[i] * fDensity * fDamping * WJ;
+        for (int d = 0; d < fDimension; d++){
+            Rhs[fDimension*i+d] += (disp[d]/(fBeta * fTimeStep * fTimeStep) + 
+                           vel[d]/(fBeta*fTimeStep) + 
+                           (1./(2.*fBeta)-1.) * acel[d]) * data.fPhi[i] * fDensity * WJ +
+                           (disp[d]*fGamma/(fBeta * fTimeStep) +
+                           vel[d] * (fGamma/fBeta - 1.) +
+                           acel[d] * fTimeStep * (fGamma/(2.*fBeta)-1.)) * data.fPhi[i] * fDensity * fDamping * WJ;
+        }
     }
 };
 
@@ -101,16 +105,12 @@ void TransientElasticTruss::Solution(IntPointData &data, int var, VecDouble &Sol
 
     //Velocity
     if (var == 10){
-        Sol[0] = data.fDSolDt[0];
-        Sol[1] = data.fDSolDt[1];
-        Sol[2] = 0.;
+        for (int d = 0; d < 3; d++) Sol[d] = d < fDimension ? data.fDSolDt[d] : 0.;
         return;
     };
     //Acceleration
     if (var == 11){
-        Sol[0] = data.fDSolDDt[0];
-        Sol[1] = data.fDSolDDt[1];
-        Sol[2] = 0.;
+        for (int d = 0; d < 3; d++) Sol[d] = d < fDimension ? data.fDSolDDt[d] : 0.;
         return;
     };
 }; 
@@ -126,18 +126,17 @@ void TransientElasticTruss::UpdateTimeDerivatives(CompMesh *cmesh){
                 auto velPrev = cmesh->ConnectVec()[inode]->SolutionDTime();
                 auto posiPrev = cmesh->ConnectVec()[inode]->PrevSolution();
                 auto posi = cmesh->ConnectVec()[inode]->Solution();
-                VecDouble acelUpdated(2), velUpdated(2);
+                VecDouble acelUpdated(fDimension), velUpdated(fDimension);
                 
                 //Update Acceleration
                 acelUpdated = (posi-posiPrev)/(fBeta*fTimeStep*fTimeStep) - velPrev/(fBeta*fTimeStep) - acelPrev*(1./(2.*fBeta)-1.);
 
                 // //Update Velocity                
                 velUpdated = velPrev + fTimeStep*((1.-fGamma)*acelPrev + fGamma*acelUpdated);
-                cmesh->ConnectVec()[inode]->SetDSolutionDTime(0,velUpdated[0]);
-                cmesh->ConnectVec()[inode]->SetDSolutionDTime(1,velUpdated[1]);
-                
-                cmesh->ConnectVec()[inode]->SetDSolutionDDTime(0,acelUpdated[0]);
-                cmesh->ConnectVec()[inode]->SetDSolutionDDTime(1,acelUpdated[1]);
+                for (int d = 0; d < fDimension; d++){
+                    cmesh->ConnectVec()[inode]->SetDSolutionDTime(d,velUpdated[d]);
+                    cmesh->ConnectVec()[inode]->SetDSolutionDDTime(d,acelUpdated[d]);
+                }
             }           
         }
         break;

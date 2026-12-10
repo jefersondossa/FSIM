@@ -9,6 +9,8 @@ protected:
     REAL fYoungModulus;
     // Material Area
     REAL fArea;
+    // Storage for the matrix returned by ConstitutiveMatrix()
+    MatrixDouble fConstitutive;
 public:
     //Positional elasticity 2D constructor
     PositionalTruss(int matid, int dim, REAL young, REAL area);

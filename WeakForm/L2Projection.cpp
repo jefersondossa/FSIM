@@ -16,17 +16,7 @@ void L2Projection::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
         data.fSol.resize(fNState);
     }
     REAL WJ = data.fWeight * data.fJacA0 * WeakForm::fBigNumber;
-    REAL nphi = data.fPhi.size();
-    
-    MatrixDouble deriv(data.fX.size(), fNState);
-    deriv.setZero();
-    VecDouble result = BCVal2;
-    
-    if(this->fExactSol)
-    {
-        fExactSol(data.fX, result, deriv);
-    }
-    // result -= data.fSol;
+    int nphi = data.fPhi.size();
 
     switch (BCType)
     {
@@ -42,23 +32,18 @@ void L2Projection::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
     case BoundaryConditionType::kNeumann:
         break;
     case BoundaryConditionType::kDirectionalHomogeneousDirichlet: // Directional Null Dirichlet - displacement is set to null in the non-null vector component direction
-        for(int i = 0 ; i < nphi; i++) {
-            for (int j = 0 ; j < nphi; j++) {
+    case BoundaryConditionType::kDirectionalNonHomogeneousDirichlet: // Directional NonHomogeneous Dirichlet - displacement is prescribed in the non-null vector component direction
+        // Same (consistent) penalty mass matrix as kDirichlet, restricted to the constrained
+        // directions. A non-null BCVal2 entry only flags the direction: it does not scale the
+        // penalty, and the constraint does not depend on the prescribed value.
+        for (int i = 0; i < nphi; i++){
+            for (int j = 0; j < nphi; j++){
                 for (int istate = 0; istate < fNState; istate++){
-                    Stiffness(fNState*i+istate,fNState*i+istate) += WJ * data.fPhi[i] * data.fPhi[j] * BCVal2[istate];
+                    if (BCVal2[istate] == 0.) continue;
+                    Stiffness(fNState*i+istate,fNState*j+istate) += WJ * data.fPhi[i] * data.fPhi[j];
                 }
-            }//jn
-        }//in
-        break;
-    case BoundaryConditionType::kDirectionalNonHomogeneousDirichlet: // Directional NonHomogeneous Dirichlet - displacement is set to null in the non-null vector component direction
-        for(int i = 0 ; i < nphi; i++) {
-            for (int j = 0 ; j < nphi; j++) {
-                for (int istate = 0; istate < fNState; istate++){
-                    if (fabs(BCVal2[istate]) > 0 && fabs(result[istate])>1.e-10)
-                    Stiffness(fNState*i+istate,fNState*i+istate) += WJ * data.fPhi[i] * data.fPhi[j];
-                }
-            }//jn
-        }//in
+            }
+        }
         break;
     
     default:
@@ -72,8 +57,9 @@ void L2Projection::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
 void L2Projection::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 
     REAL WJ = data.fWeight * data.fJacA0;
-    REAL nphi = data.fPhi.size();
+    int nphi = data.fPhi.size();
 
+    // Prescribed value: BCVal2, or the exact solution when it is provided
     MatrixDouble deriv(data.fX.size(), fNState);
     deriv.setZero();
     VecDouble result = BCVal2;
@@ -83,26 +69,6 @@ void L2Projection::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
         fExactSol(data.fX, result, deriv);
     }
     result -= data.fSol;
-    
-    auto force = fForceFunction;
-    VecDouble forcingF(3);
-    forcingF.setZero();
-    VecDouble x_ = data.fX;
-    if (force) force(x_,forcingF);
-
-    auto forceT = fForceFunctionTransient;
-    VecDouble forcingFT(3);
-    forcingFT.setZero();
-    REAL time = fTimeInstant * fTimeStep;
-    if (forceT) forceT(x_, time, forcingFT);
-
-    //for (int i = 0; i < fNState; i++){
-    //    result[i] += forcingF[i] + forcingFT[i];
-    //    if (this->BCType == BoundaryConditionType::kNeumann){
-    //        BCVal2[i] -= forcingF[i] + forcingFT[i]; // Add time derivative contribution
-    //    }
-    //}
-    const VecDouble &result2 = forcingF;
 
     switch (BCType)
     {
@@ -115,22 +81,52 @@ void L2Projection::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
         break;
     case BoundaryConditionType::kNeumann: // Neumann in all state variables
     {
+        // Applied flux/traction: the constant value BCVal2 unless a forcing function is
+        // provided; the (static) forcing function and the transient forcing function are
+        // added together when both are set.
+        const int nsize = std::max(fNState, 3);
+        VecDouble traction(nsize);
+        traction.setZero();
+        if (fForceFunction || fForceFunctionTransient){
+            VecDouble x_ = data.fX;
+            if (fForceFunction){
+                VecDouble forcingF(nsize);
+                forcingF.setZero();
+                fForceFunction(x_,forcingF);
+                traction += forcingF;
+            }
+            if (fForceFunctionTransient){
+                VecDouble forcingFT(nsize);
+                forcingFT.setZero();
+                REAL time = fTimeInstant * fTimeStep;
+                fForceFunctionTransient(x_, time, forcingFT);
+                traction += forcingFT;
+            }
+        } else {
+            traction.head(fNState) = BCVal2;
+        }
         for (int i = 0; i < nphi; i++){
             for (int istate = 0; istate < fNState; istate++){
-                Rhs(fNState*i+istate) +=  WJ * data.fPhi[i] * (result2[istate]);
+                Rhs(fNState*i+istate) +=  WJ * data.fPhi[i] * traction[istate];
             }
         }
     }
         break;
     case BoundaryConditionType::kDirectionalHomogeneousDirichlet:
+        // Prescribed value is zero in the constrained directions
+        for (int i = 0; i < nphi; i++){
+            for (int istate = 0; istate < fNState; istate++){
+                if (BCVal2[istate] == 0.) continue;
+                Rhs(fNState*i+istate) -=  WeakForm::fBigNumber * WJ * data.fPhi[i] * data.fSol[istate];
+            }
+        }
         break;
     
     case BoundaryConditionType::kDirectionalNonHomogeneousDirichlet:
         for (int i = 0; i < nphi; i++){
             for (int istate = 0; istate < fNState; istate++){
-                if (fabs(BCVal2[istate]) > 0 && fabs(result[istate])>1.e-10){
-                    Rhs(fNState*i+istate) +=  WeakForm::fBigNumber * WJ * data.fPhi[i] * (result[istate]);
-                }
+                if (BCVal2[istate] == 0.) continue;
+                Rhs(fNState*i+istate) +=  WeakForm::fBigNumber * WJ * data.fPhi[i] * result[istate];
             }
         }
         break;

@@ -173,6 +173,12 @@ void ElementMixed::ComputeElContribution(std::vector<MatrixDouble> &jacobianNRMa
 
 void ElementMixed::ComputeError(VecDouble &errors){
     if (!this->fWeakForm) return;
+    // Lower-dimensional (boundary) elements do not contribute to the error.
+    if (this->Dimension() != this->Mesh()->Dimension()) return;
+    if (!this->fWeakForm->GetExactSolution()){
+        std::cout << "Exact solution not set for material " << this->fWeakForm->Id() << std::endl;
+        PanicButton();
+    }
 
     int DIM = this->fReference->Dimension();
     

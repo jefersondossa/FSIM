@@ -101,7 +101,8 @@ REAL DruckerPrager::YieldFunction(int &index, IntPointData &data, Tensor3D &Stre
         REAL p = Stress.Trace()/3.;
         
         fUniaxialYield(data.fEffectivePlasticStrain[index],fCohesion,fHardening);
-        YF = sqrt(Stress.J2()) + fEta*p - fXi*fCohesion;
+        // J2 may be slightly negative due to round-off for (nearly) hydrostatic states
+        YF = sqrt(std::max(0.,Stress.J2())) + fEta*p - fXi*fCohesion;
     }
     // REAL tanphi = tan(fInternalFriction);
     // fAlpha2 = tanphi / sqrt(9. + 12.*tanphi*tanphi);
@@ -181,6 +182,7 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     //     }
     // }
 
+    // Return mapping following HYPLAS SUDP (de Souza Neto et al., Boxes 8.8 - 8.10)
     REAL dGamma = 0.;
     REAL EETV = data.fElasticStrain[index].Trace();
     REAL EPBARN = data.fEffectivePlasticStrain[index];
@@ -190,32 +192,37 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     // Same storage/indices as a Tensor3D, accessed through the XX..XY macros.
     Vector6R strial;
     strial.setZero();
-    REAL P,EPBAR;
 
     strial[XX] = 2. * fShearModulus * (data.fElasticStrain[index].fXX() - EEVD3);
     strial[YY] = 2. * fShearModulus * (data.fElasticStrain[index].fYY() - EEVD3);
     strial[ZZ] = 2. * fShearModulus * (data.fElasticStrain[index].fZZ() - EEVD3);
+    // Shear components of the elastic strain are stored as engineering strains
     strial[XY] = 2. * fShearModulus * (data.fElasticStrain[index].fXY()*0.5);
+    strial[XZ] = 2. * fShearModulus * (data.fElasticStrain[index].fXZ()*0.5);
+    strial[YZ] = 2. * fShearModulus * (data.fElasticStrain[index].fYZ()*0.5);
 
-    REAL VARJ2T = strial[XY]*strial[XY] + .5*(strial[XX]*strial[XX]+strial[YY]*strial[YY]+strial[ZZ]*strial[ZZ]);
+    REAL VARJ2T = strial[XY]*strial[XY] + strial[XZ]*strial[XZ] + strial[YZ]*strial[YZ] + .5*(strial[XX]*strial[XX]+strial[YY]*strial[YY]+strial[ZZ]*strial[ZZ]);
     
     REAL fCohesion = 0.;
-    fUniaxialYield(data.fEffectivePlasticStrain[index],fCohesion,fHardening);
+    fUniaxialYield(EPBARN,fCohesion,fHardening);
         
     REAL SQRJ2T=sqrt(VARJ2T);
     REAL PHI=SQRJ2T+fEta*PT-fXi*fCohesion;
     REAL RES=PHI;
     if (fCohesion != 0.)RES=RES/fabs(fCohesion);
 
-    REAL tol = 1.e-8;
-    int maxiter = 100;
-    REAL FACTOR = 0.;
+    const REAL tol = 1.e-8;
+    const int maxiter = 50;
+    // Elastic state by default
+    REAL FACTOR = 1.;
+    REAL P = PT;
+    REAL EPBAR = EPBARN;
+    fApex = false;
 
     if (RES > tol){
-        fApex = false;
-        int iter = 0;
-        REAL dGamma = 0.;
-        while (iter < maxiter){
+        // Return mapping to the smooth portion of the cone (Box 8.9)
+        bool converged = false;
+        for (int iter = 0; iter < maxiter; iter++){
             REAL DENOM = -fShearModulus-fBulkModulus*fEtaBar*fEta-fXi*fXi*fHardening;
             REAL DDGAMA = -PHI/DENOM;
             dGamma += DDGAMA;
@@ -226,42 +233,54 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
             PHI = SQRJ2+fEta*P-fXi*fCohesion;
 
             REAL RESNOR = fabs(PHI);
-            
             if (fCohesion != 0) RESNOR = RESNOR/fabs(fCohesion);
             if (RESNOR <= tol){
-                if (SQRJ2 == 0){
-                    FACTOR = 0.;
-                }else{
+                converged = true;
+                if (SQRJ2 >= 0.){
                     FACTOR = 1.-fShearModulus*dGamma/SQRJ2T;
+                } else {
+                    // The smooth-cone return is not valid: return to the apex
+                    fApex = true;
+                }
+                break;
+            }
+        }
+        if (!converged){
+            std::cout << "DruckerPrager::PlasticMultiplier: return mapping to the cone did not converge\n";
+            PanicButton();
+        }
+
+        if (fApex){
+            // Return mapping to the apex (Box 8.10)
+            if (fEta == 0 || fEtaBar == 0){
+                PanicButton();
+            }
+            REAL DEPV = 0.;
+            EPBAR = EPBARN;
+            fUniaxialYield(EPBAR,fCohesion,fHardening);
+            RES = fBeta * fCohesion - PT;
+            converged = false;
+            for (int iter = 0; iter < maxiter; iter++){
+                REAL DENOM=fAlpha*fBeta*fHardening+fBulkModulus;
+                REAL DDEPV=-RES/DENOM;
+                DEPV=DEPV+DDEPV;
+                EPBAR=EPBARN+fAlpha*DEPV;
+                fUniaxialYield(EPBAR,fCohesion,fHardening);
+                P = PT-fBulkModulus*DEPV;
+                RES = fBeta*fCohesion-P;
+                REAL RESNOR = fabs(RES);
+                if (fCohesion != 0) RESNOR = RESNOR/fabs(fCohesion);
+                if (RESNOR <= tol){
+                    converged = true;
+                    dGamma = DEPV/fEtaBar;
+                    FACTOR = 0.;
                     break;
                 }
-            } else {
-                fApex = true;
-                if (fEta == 0 || fEtaBar == 0){
-                    PanicButton();
-                }
-                REAL DEPV = 0.;
-                EPBAR = EPBARN;
-                fUniaxialYield(EPBAR,fCohesion,fHardening);
-                RES = fBeta * fCohesion - PT;
-                while (iter < maxiter){
-                    DENOM=fAlpha*fBeta*fHardening+fBulkModulus;
-                    REAL DDEPV=-RES/DENOM;
-                    DEPV=DEPV+DDEPV;
-                    EPBAR=EPBARN+fAlpha*DEPV;
-                    fUniaxialYield(EPBAR,fCohesion,fHardening);
-                    P = PT-fBulkModulus*DEPV;
-                    RES = fBeta*fCohesion-P;
-                    RESNOR = fabs(RES);
-                    if (fCohesion != 0) RESNOR = RESNOR/fabs(fCohesion);
-                    if (RESNOR <= tol){
-                        dGamma = DEPV/fEtaBar;
-                        FACTOR = 0.;
-                    }
-
-                }
             }
-            iter++;
+            if (!converged){
+                std::cout << "DruckerPrager::PlasticMultiplier: return mapping to the apex did not converge\n";
+                PanicButton();
+            }
         }
     }
 
@@ -269,6 +288,8 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     Stress.fYY() = FACTOR * strial[YY] + P;
     Stress.fZZ() = FACTOR * strial[ZZ] + P;
     Stress.fXY() = FACTOR * strial[XY];
+    Stress.fXZ() = FACTOR * strial[XZ];
+    Stress.fYZ() = FACTOR * strial[YZ];
     
     data.fEffectivePlasticStrain[index] = EPBAR;
 
@@ -279,6 +300,8 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     data.fElasticStrain[index].fYY() = FACTOR * strial[YY] + EEVD3;
     data.fElasticStrain[index].fZZ() = FACTOR * strial[ZZ] + EEVD3;
     data.fElasticStrain[index].fXY() = FACTOR * strial[XY]*2.;
+    data.fElasticStrain[index].fXZ() = FACTOR * strial[XZ]*2.;
+    data.fElasticStrain[index].fYZ() = FACTOR * strial[YZ]*2.;
 
     return dGamma;
 }
