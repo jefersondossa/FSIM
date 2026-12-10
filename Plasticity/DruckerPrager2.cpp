@@ -33,7 +33,8 @@ DruckerPrager::DruckerPrager(WeakForm *elast, REAL phi, REAL psi, bool oe) : Pla
 
 void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
     
-    MatrixDouble fTangentTensor(6,6);
+    // 6x6 Voigt tangent tensor on the stack
+    Matrix6R fTangentTensor;
     fTangentTensor.setZero();
     //std::cout << "Put the tangent elastoplastic tensor here.\n";
 
@@ -68,11 +69,8 @@ void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, Matr
     }
 
     if (fElasticModel->Dimension() == 2){
-        VecInt order(3);
-        order[0] = XX;
-        order[1] = YY;
-        order[2] = XY;
-        MatrixDouble fTangent2D(3,3);
+        const int order[3] = {XX, YY, XY};
+        Matrix3R fTangent2D;
         for (int i = 0; i < 3; i++){
             for (int j = 0; j < 3; j++){
                 fTangent2D(i,j) = fTangentTensor(order[i],order[j]);

@@ -12,12 +12,13 @@ Tresca::Tresca(WeakForm *elast) : PlasticityModel(elast){
 
 void Tresca::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
     
-    MatrixDouble fTangentTensor(3,3);
+    // Fixed-size (stack) temporaries
+    Matrix3R fTangentTensor;
     fTangentTensor.setZero();
-    MatrixDouble dSdEpsilon(3,3);
+    Matrix3R dSdEpsilon;
     dSdEpsilon.setZero();
 
-    MatrixDouble d(2,2);
+    Matrix2R d;
     d(0,0) = d(1,1) = +4.*fShearModulus+fHardening;
     d(0,1) = d(1,0) = +2.*fShearModulus+fHardening;
     REAL detD = d(0,0)*d(1,1)-d(0,1)*d(1,0);
@@ -84,7 +85,7 @@ void Tresca::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDoubl
     // }
     
     if (fElasticModel->Dimension() == 2){
-        MatrixDouble fTangent2D(3,3);
+        Matrix3R fTangent2D;
         for (int i = 0; i < 3; i++){
             for (int j = 0; j < 3; j++){
                 fTangent2D(i,j) = fTangentTensor(i,j);
@@ -157,7 +158,7 @@ REAL Tresca::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stress)
             // std::cout << "Probably there is a bug here. Please debug me." << std::endl;
             // PanicButton();
             //Return to corner - Box 8.3
-            VecDouble PhiTilAB(2);
+            Eigen::Matrix<REAL,2,1> PhiTilAB;
             REAL sa = fS1-fS3;
             REAL sb;
             fUniaxialYield(data.fEffectivePlasticStrain[index],sigmay,fHardening);
@@ -171,12 +172,12 @@ REAL Tresca::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stress)
             PhiTilAB[0] = sa-sigmay;
             PhiTilAB[1] = sb-sigmay;
 
-            VecDouble dGammaAB(2);
+            Eigen::Matrix<REAL,2,1> dGammaAB;
             dGammaAB.setZero();
-            MatrixDouble d(2,2);
+            Matrix2R d;
             d(0,0) = d(1,1) = -4.*fShearModulus - fHardening;
             d(0,1) = d(1,0) = -2.*fShearModulus - fHardening;
-            MatrixDouble dinv = d.inverse();
+            const Matrix2R dinv = d.inverse();
             int niterations = 0;
             REAL epn = data.fEffectivePlasticStrain[index];
             while (fabs(PhiTilAB[0])+fabs(PhiTilAB[1]) > 1.e-8){

@@ -9,7 +9,7 @@ void NavierStokes::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
     Stokes::ComputeStiffness(index,data,Stiffness);
 
     int DIM = fDimension;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     // this->GetStabilizationParameter(index, data);
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     // this->tSUPG_ = 0.;

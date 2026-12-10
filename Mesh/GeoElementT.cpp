@@ -52,7 +52,7 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
     geoshape::Shape(data.fAdimCoord,phigeo,dphigeo,orders);
 
     data.fA0.setZero();
-    VecDouble xna(3);
+    Vector3R xna;
     for (int i = geoshape::NShape; i--; ){
         for (int j = 3; j--; ){
             // Approximate the integration space
@@ -75,7 +75,7 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
             break;
         case 1:
         {
-            VecDouble v_1(3);
+            Vector3R v_1;
             v_1.setZero();
 
             for (int i = 0; i < 3; i++) {
@@ -101,8 +101,8 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
             // auto *BC = dynamic_cast<L2Projection *> (fWeakForm);
 
             if (fMesh->Dimension() == 3) {
-                VecDouble v_1(3), v_2(3);
-                VecDouble v_1_til(3), v_2_til(3);
+                Vector3R v_1, v_2;
+                Vector3R v_1_til, v_2_til;
                 v_1.setZero();
                 v_2.setZero();
                 v_1_til.setZero();
@@ -240,7 +240,7 @@ void GeoElementT<geoshape>::ComputeJacobianSearch(IntPointData &data) {
     data.fPhi = phigeo;
     data.fDPhi = dphigeo;
     data.fA0.setZero();
-    VecDouble xna(3);
+    Vector3R xna;
     for (int i = geoshape::NShape; i--; ){
         for (int j = 3; j--; ){
             // Approximate the integration space
@@ -372,7 +372,7 @@ void GeoElementT<geoshape>::ComputeCurrentJacobian(IntPointData &data, Element* 
     {
     case 1:
     {
-        VecDouble v_1(3);
+        Vector3R v_1;
         v_1.setZero();
 
         for (int i = 0; i < 3; i++) {

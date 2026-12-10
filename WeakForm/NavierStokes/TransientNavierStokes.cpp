@@ -21,7 +21,7 @@ void TransientNavierStokes::GetStabilizationParameter(int &index, IntPointData &
     REAL r[DIM] = {};
     REAL s[DIM] = {};
     REAL hUGN_ = 0.;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     tSUPG_ = 0.;  
 
     REAL u__[DIM] = {};
@@ -128,15 +128,17 @@ void TransientNavierStokes::ComputeStiffness(int &index, IntPointData &data, Mat
     
     // NavierStokes::ComputeStiffness(index,data,Stiffness);
     // Stiffness *= fAlphaF;
-    //Velocity
-    VecDouble una_ = fAlphaF * data.fSol + (1. - fAlphaF) * data.fSolPrev;
+    if (data.fSol.size() > 4 || data.fDSolDx.cols() > 3){
+        std::cout << "TransientNavierStokes::ComputeStiffness: state larger than the fixed capacity (4 states x 3 dims)\n";
+        PanicButton();
+    }
+    //Velocity (fixed capacity, stack): nstate = dim+1 <= 4
+    Eigen::Matrix<REAL, Eigen::Dynamic, 1, Eigen::ColMajor, 4, 1> una_ = fAlphaF * data.fSol + (1. - fAlphaF) * data.fSolPrev;
 
-    //Velocity Derivatives
-    MatrixDouble duna_dx = fAlphaF * data.fDSolDx + (1. - fAlphaF) * data.fDSolDxPrev;
+    //Velocity Derivatives (nstate x dim <= 4 x 3)
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 4, 3> duna_dx = fAlphaF * data.fDSolDx + (1. - fAlphaF) * data.fDSolDxPrev;
     
-    //Mesh Velocity
-    VecDouble umesh_(fDimension), umeshPrev_(fDimension), umeshna_(fDimension);
-    umeshna_ = fAlphaF * umesh_ + (1. - fAlphaF) * umeshPrev_;
+    //Mesh Velocity: umeshna_ is not used in this function (only in commented code), so it is not computed here
 
     // // Trust me, it improves performance!
     REAL AGDT = fAlphaF; 
@@ -221,7 +223,7 @@ void TransientNavierStokes::ComputeStiffness(int &index, IntPointData &data, Mat
     // };
 
     int DIM = fDimension;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     // this->GetStabilizationParameter(index, data);
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     // this->tSUPG_ = 0.;
@@ -318,11 +320,15 @@ void TransientNavierStokes::ComputeResidual(int &index, IntPointData &data, VecD
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
 
-    //Velocity
-    VecDouble una_ = fAlphaF * data.fSol + (1. - fAlphaF) * data.fSolPrev;
+    if (data.fSol.size() > 4 || data.fDSolDx.cols() > 3){
+        std::cout << "TransientNavierStokes::ComputeResidual: state larger than the fixed capacity (4 states x 3 dims)\n";
+        PanicButton();
+    }
+    //Velocity (fixed capacity, stack): nstate = dim+1 <= 4
+    Eigen::Matrix<REAL, Eigen::Dynamic, 1, Eigen::ColMajor, 4, 1> una_ = fAlphaF * data.fSol + (1. - fAlphaF) * data.fSolPrev;
 
-    //Velocity Derivatives
-    MatrixDouble duna_dx = fAlphaF * data.fDSolDx + (1. - fAlphaF) * data.fDSolDxPrev;
+    //Velocity Derivatives (nstate x dim <= 4 x 3)
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 4, 3> duna_dx = fAlphaF * data.fDSolDx + (1. - fAlphaF) * data.fDSolDxPrev;
     
     //Mesh Velocity
     VecDouble umesh_(fDimension), umeshPrev_(fDimension), umeshna_(fDimension);

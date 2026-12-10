@@ -11,27 +11,24 @@ TransientElasticTruss::TransientElasticTruss(int matid, int dim, REAL young, REA
 
 void TransientElasticTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
     
-    MatrixDouble K(Stiffness.rows(),Stiffness.cols());
-    K.setZero();
-    ElasticTruss::ComputeStiffness(index,data,K);
-    
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     int nphi = data.fPhi.size();
-
-    //Compute the mass matrix
-    MatrixDouble Mass(2*nphi,2*nphi);
-    Mass.setZero();
-    for (size_t i = 0; i < nphi; i++){
-        for (size_t j = 0; j < nphi; j++){
-            Mass(2*i  ,2*j  ) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
-            Mass(2*i+1,2*j+1) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
-        }
-    }
 
     switch (fIntegScheme)
     {       
     case ENewmark:
-        Stiffness += K+(1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep)) * Mass;    
+        {
+            // Stiffness += K + c * Mass
+            ElasticTruss::ComputeStiffness(index,data,Stiffness);
+            const REAL c = (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep));
+            for (size_t i = 0; i < nphi; i++){
+                for (size_t j = 0; j < nphi; j++){
+                    const REAL mass = data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
+                    Stiffness(2*i  ,2*j  ) += c * mass;
+                    Stiffness(2*i+1,2*j+1) += c * mass;
+                }
+            }
+        }
         break;
     
     default:
@@ -47,9 +44,9 @@ void TransientElasticTruss::ComputeResidual(int &index, IntPointData &data, VecD
     
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     int nphi = data.fPhi.size();
-    auto vel = data.fDSolDt;
-    auto acel = data.fDSolDDt;
-    auto disp = data.fSol;
+    const VecDouble &vel = data.fDSolDt;
+    const VecDouble &acel = data.fDSolDDt;
+    const VecDouble &disp = data.fSol;
 
     for (size_t i = 0; i < nphi; i++){
         Rhs[2*i  ] += (disp[0]/(fBeta * fTimeStep * fTimeStep) + 

@@ -1,6 +1,11 @@
 #include "PositionalFrame2D.h"
 #include "IntRule1d.h"
 
+// Same formula (and operation order) as PositionalFrame2D::DoubleContraction, for 2x2 fixed-size matrices
+static inline REAL DoubleContraction2(const Matrix2R &A, const Matrix2R &B){
+    return A(0,0)*B(0,0) + A(1,0)*B(1,0) + A(0,1)*B(0,1) + A(1,1)*B(1,1);
+}
+
 
 PositionalFrame2D::PositionalFrame2D(int matid, REAL young, REAL base, REAL height) : WeakForm() {
     this->fMatId = matid;
@@ -21,10 +26,10 @@ void PositionalFrame2D::ComputeStiffness(int &index, IntPointData &data, MatrixD
         data.fSol.resize(fNState);
     }
 
-    IntRule1d ruleEta(4,3);
+    static const IntRule1d ruleEta(4,3);
 
     //Tangent vector
-    VecDouble normalVersor(2), normalVersorUp(2);
+    Eigen::Matrix<REAL,2,1> normalVersor, normalVersorUp;
     REAL normTangent = sqrt(data.fAxes0(0,0)*data.fAxes0(0,0) + data.fAxes0(1,0)*data.fAxes0(1,0));
     REAL normTangentUp = sqrt(data.fAxes1(0,0)*data.fAxes1(0,0) + data.fAxes1(1,0)*data.fAxes1(1,0));
     normalVersor[0] = -data.fAxes0(1,0)/normTangent;
@@ -42,14 +47,17 @@ void PositionalFrame2D::ComputeStiffness(int &index, IntPointData &data, MatrixD
     A0.setZero();
     A1.setZero();
 
+    MatrixDouble A0inv(2,2), E(2,2);
+    MatrixDouble DA1DY_beta(2,2), DEDy_beta(2,2), DA1DY_zeta(2,2), DEDy_zeta(2,2);
+
     for (int eta = 0; eta < ruleEta.NPoints(); eta++){
         REAL coordEta = ruleEta.PointList(eta,0);
         REAL weightEta = ruleEta.WeightList(eta);
         
         ComputeA0A1(data, coordEta, theta0, theta1, A0, A1);
         
-        MatrixDouble A0inv = A0.inverse();
-        MatrixDouble E;
+        const Matrix2R A0f = A0;
+        A0inv = A0f.inverse();
         ComputeGreenStrain(data, A0inv, A1, E);
 
         //Jacobian value (Equation 6.50)
@@ -57,29 +65,31 @@ void PositionalFrame2D::ComputeStiffness(int &index, IntPointData &data, MatrixD
 
         //Saint-Venant_Kirchhoff Stress
         //Equation 6.62 to 6.65)
-        MatrixDouble S = fYoungModulus * E;
+        const Matrix2R S = fYoungModulus * E;
+
+        const Matrix2R A0invf = A0inv;
+        const Matrix2R A1f = A1;
     
         //Terms from the second derivate of matrix A¹ (d²A¹/dtheta_beta dtheta_z)
         for(int alpha = 0; alpha < 3; alpha++){
             for(int beta = 0; beta < nphi; beta++){
-                MatrixDouble DA1DY_beta(2,2);
                 //Equation 6.69, 6.71 and 6.72
                 ComputeDA1_DY(data, alpha, theta1, coordEta, beta, A0inv, A1, DA1DY_beta);
                 //6.70 or 6.67
-                MatrixDouble DEDy_beta;
                 ComputeDE_DY(A0inv, A1, DA1DY_beta, DEDy_beta);
+                const Matrix2R DA1DY_betaf = DA1DY_beta;
+                const Matrix2R DEDy_betaf = DEDy_beta;
 
                 for (int gama = 0; gama < 3; gama++){
                     for (int zeta = 0; zeta < nphi; zeta++){
 
-                        MatrixDouble DA1DY_zeta(2,2);
                         //Equation 6.69, 6.71 and 6.72
                         ComputeDA1_DY(data, gama, theta1, coordEta, zeta, A0inv, A1, DA1DY_zeta);
                         //6.70 or 6.67
-                        MatrixDouble DEDy_zeta;
                         ComputeDE_DY(A0inv, A1, DA1DY_zeta, DEDy_zeta);
+                        const Matrix2R DA1DY_zetaf = DA1DY_zeta;
                         
-                        MatrixDouble D2DA1_DY2(2,2);
+                        Matrix2R D2DA1_DY2;
                         D2DA1_DY2.setZero();
                         if (alpha==2 && gama==2){
                             //Equation 6.83 to 6.86
@@ -93,16 +103,16 @@ void PositionalFrame2D::ComputeStiffness(int &index, IntPointData &data, MatrixD
                         }
                         
                         //Equation 6.81
-                        MatrixDouble temp1 = A0inv.transpose() * DA1DY_beta.transpose() * DA1DY_zeta* A0inv;
-                        MatrixDouble temp2 = A0inv.transpose() * D2DA1_DY2.transpose() * A1 * A0inv;
-                        MatrixDouble D2E_DY2 = 0.5 * (temp1 + temp1.transpose() + temp2 + temp2.transpose());
+                        const Matrix2R temp1 = A0invf.transpose() * DA1DY_betaf.transpose() * DA1DY_zetaf * A0invf;
+                        const Matrix2R temp2 = A0invf.transpose() * D2DA1_DY2.transpose() * A1f * A0invf;
+                        const Matrix2R D2E_DY2 = 0.5 * (temp1 + temp1.transpose() + temp2 + temp2.transpose());
 
                         //Equation 6.79
-                        MatrixDouble DSDy = fYoungModulus * DEDy_zeta;
+                        const Matrix2R DSDy = fYoungModulus * DEDy_zeta;
 
                         //Equation 6.76
-                        REAL DSDYcDEDy = DoubleContraction(DSDy,DEDy_beta);
-                        REAL ScD2EDY2 = DoubleContraction(S,D2E_DY2);                  
+                        REAL DSDYcDEDy = DoubleContraction2(DSDy,DEDy_betaf);
+                        REAL ScD2EDY2 = DoubleContraction2(S,D2E_DY2);                  
 
                         int j = 3 * (beta) + alpha;
                         int i = 3 * (zeta) + gama;
@@ -123,10 +133,10 @@ void PositionalFrame2D::ComputeResidual(int &index, IntPointData &data, VecDoubl
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
 
-    IntRule1d ruleEta(4,3);
+    static const IntRule1d ruleEta(4,3);
 
     //Tangent vector
-    VecDouble normalVersor(2);
+    Eigen::Matrix<REAL,2,1> normalVersor;
     REAL normTangent = sqrt(data.fAxes0(0,0)*data.fAxes0(0,0) + data.fAxes0(1,0)*data.fAxes0(1,0));
     REAL normTangentUp = sqrt(data.fAxes1(0,0)*data.fAxes1(0,0) + data.fAxes1(1,0)*data.fAxes1(1,0));
     normalVersor[0] = -data.fAxes0(1,0)/normTangent;
@@ -141,6 +151,10 @@ void PositionalFrame2D::ComputeResidual(int &index, IntPointData &data, VecDoubl
     MatrixDouble A0(2,2), A1(2,2);
     A0.setZero();
     A1.setZero();
+
+    // 2x2 work matrices passed to the helpers (MatrixDouble interface), allocated
+    // once per call and reused inside the loops
+    MatrixDouble A0inv(2,2), E(2,2), DA1DY_beta(2,2), DEDy(2,2);
     
     for (int eta = 0; eta < ruleEta.NPoints(); eta++){
         REAL coordEta = ruleEta.PointList(eta,0);
@@ -148,9 +162,9 @@ void PositionalFrame2D::ComputeResidual(int &index, IntPointData &data, VecDoubl
         
         ComputeA0A1(data, coordEta, theta0, theta1, A0, A1);
     
-        MatrixDouble A0inv = A0.inverse();
+        const Matrix2R A0f = A0;
+        A0inv = A0f.inverse();
 
-        MatrixDouble E(2,2);
         ComputeGreenStrain(data, A0inv, A1, E);
 
         //Jacobian value (Equation 6.50)
@@ -158,21 +172,20 @@ void PositionalFrame2D::ComputeResidual(int &index, IntPointData &data, VecDoubl
 
         //Saint-Venant_Kirchhoff Stress
         //Equation 6.62 to 6.65)
-        MatrixDouble S = fYoungModulus * E;
+        const Matrix2R S = fYoungModulus * E;
 
         //Terms from the second derivate of matrix A¹ (d²A¹/dtheta_beta dtheta_z)
         for(int alpha = 0; alpha < 3; alpha++){
             for(int beta = 0; beta < nphi; beta++){
-                MatrixDouble DA1DY_beta(2,2);
                 //Equation 6.69, 6.71 and 6.72
                 ComputeDA1_DY(data, alpha, theta1, coordEta, beta, A0inv, A1, DA1DY_beta);
                 
                 //6.70 or 6.67
-                MatrixDouble DEDy;
                 ComputeDE_DY(A0inv, A1, DA1DY_beta, DEDy);
 
                 int i = 3 * (beta) + alpha;
-                REAL ScDEDY = DoubleContraction(S,DEDy);
+                const Matrix2R DEDyf = DEDy;
+                REAL ScDEDY = DoubleContraction2(S,DEDyf);
 
                 Rhs[i] -= (ScDEDY + forcingF[alpha]) * weightEta * J0 * data.fWeight * fDepth;
             }
@@ -269,10 +282,12 @@ void PositionalFrame2D::ComputeA0A1(IntPointData &data, REAL coordEta, REAL &the
 
 void PositionalFrame2D::ComputeGreenStrain(IntPointData &data, MatrixDouble &A0inv, MatrixDouble &A1, MatrixDouble &E){
     //Cauchy_Green Stretching (Equation 6.46)
-    MatrixDouble A = A1 * A0inv;
+    const Matrix2R A1f = A1;
+    const Matrix2R A0invf = A0inv;
+    const Matrix2R A = A1f * A0invf;
     REAL detA = A.determinant();    
     //Green Deformation
-    MatrixDouble Identity = Matrix2R::Identity();
+    const Matrix2R Identity = Matrix2R::Identity();
     E = 0.5 * (A.transpose()*A - Identity);
 }
 
@@ -305,8 +320,11 @@ void PositionalFrame2D::ComputeDA1_DY(IntPointData &data, int &direction, REAL &
 }
 
 void PositionalFrame2D::ComputeDE_DY(MatrixDouble &A0inv, MatrixDouble &A1, MatrixDouble &DA1_DY, MatrixDouble &DE_DY){
-    DE_DY = 0.5 * (A0inv.transpose() * DA1_DY.transpose() * A1 * A0inv 
-                 + A0inv.transpose() * A1.transpose() * DA1_DY * A0inv);
+    const Matrix2R A0invf = A0inv;
+    const Matrix2R A1f = A1;
+    const Matrix2R DA1_DYf = DA1_DY;
+    DE_DY = 0.5 * (A0invf.transpose() * DA1_DYf.transpose() * A1f * A0invf 
+                 + A0invf.transpose() * A1f.transpose() * DA1_DYf * A0invf);
 }
 
 

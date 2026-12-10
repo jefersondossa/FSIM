@@ -15,19 +15,21 @@ void TransientPositionalTruss::ComputeStiffness(int &index, IntPointData &data, 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     
     REAL initLenght = 2.*data.fJacA0;
-    MatrixDouble Mass(2*nphi,2*nphi);
-    Mass.setZero();
-    for (size_t i = 0; i < nphi; i++){
-        for (size_t j = 0; j < nphi; j++){
-            Mass(2*i  ,2*j  ) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
-            Mass(2*i+1,2*j+1) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
-        }
-    }
 
     switch (fIntegScheme)
     {
     case ENewmark:
-        Stiffness += (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep)) * Mass;    
+        {
+            // Stiffness += c * Mass, accumulated in place (no Mass temporary)
+            const REAL c = (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep));
+            for (size_t i = 0; i < nphi; i++){
+                for (size_t j = 0; j < nphi; j++){
+                    const REAL mass = data.fPhi[i] * data.fPhi[j] *  WJ * fDensity * fArea;
+                    Stiffness(2*i  ,2*j  ) += c * mass;
+                    Stiffness(2*i+1,2*j+1) += c * mass;
+                }
+            }
+        }
         break;
     
     default:
@@ -42,12 +44,12 @@ void TransientPositionalTruss::ComputeResidual(int &index, IntPointData &data, V
     int nphi = data.fPhi.size();
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index] * fArea * fDensity;
     
-    auto vel = data.fDSolDt;
-    auto acel = data.fDSolDDt;
-    auto posi = data.fSol;
-    auto posiPrev = data.fSolPrev;
+    const VecDouble &vel = data.fDSolDt;
+    const VecDouble &acel = data.fDSolDDt;
+    const VecDouble &posi = data.fSol;
+    const VecDouble &posiPrev = data.fSolPrev;
 
-    VecDouble qs = posiPrev/(fBeta*fTimeStep*fTimeStep) + vel/(fBeta*fTimeStep) +
+    SmallVecR qs = posiPrev/(fBeta*fTimeStep*fTimeStep) + vel/(fBeta*fTimeStep) +
                     (1./(2.*fBeta) - 1.) * acel;
     for (size_t i = 0; i < nphi; i++){
         Rhs[2*i  ] -= (posi[0]/(fBeta * fTimeStep * fTimeStep) - qs[0]) * data.fPhi[i] * WJ;

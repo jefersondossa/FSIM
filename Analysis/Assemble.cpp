@@ -3,8 +3,23 @@
 #include "CouplingGlobal.h"
 #include "Arlequin.h"
 
+namespace {
+// Upper bound of the number of AddValueMatrix calls of a monomodel assembly
+// (sum of nLocDOF^2 over the elements), so the matrix can allocate its buffer once.
+void ReserveMonomodelEntries(Analysis *fAnalysis, int mesh){
+    std::size_t nEntries = 0;
+    for (Element *el : fAnalysis->MeshVector()[mesh]->ElementVec()){
+        if (!el) continue;
+        const std::size_t n = static_cast<std::size_t>(el->NLocDOF());
+        nEntries += n*n;
+    }
+    fAnalysis->GlobalMatrix()->ReserveMatrixEntries(nEntries);
+}
+} // namespace
+
 void Assemble::Monomodel(Analysis *fAnalysis, int mesh, int startDOF){
     std::cout << "Assembling..." << std::endl;
+    ReserveMonomodelEntries(fAnalysis, mesh);
 
     for (int jel = 0; jel < fAnalysis->MeshVector()[mesh]->NElements(); jel++){   
         // if (fAnalysis->MeshVector()[mesh]->part_elem[jel] == 0) {
@@ -74,6 +89,7 @@ void Assemble::Monomodel(Analysis *fAnalysis, int mesh, int startDOF){
 }
 
 void Assemble::MonomodelMatrix(Analysis *fAnalysis, int mesh, int startDOF){
+    ReserveMonomodelEntries(fAnalysis, mesh);
     for (int jel = fAnalysis->MeshVector()[mesh]->NElements(); jel-- ;){   
         // if (fAnalysis->MeshVector()[mesh]->part_elem[jel] == 0) {
             //Compute Element matrix

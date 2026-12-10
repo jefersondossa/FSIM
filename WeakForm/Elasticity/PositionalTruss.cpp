@@ -26,7 +26,7 @@ void PositionalTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDou
     //Piola-Kirchhoff stress tensor
     REAL S = fYoungModulus * E;
 
-    VecDouble DeltaY = (data.fAxes1 * 2.) / initLenght;
+    SmallVecR DeltaY = (data.fAxes1 * 2.) / initLenght;
 
     // stiffness matrix
     for (int a = 0; a < nphi; a++){
@@ -59,7 +59,7 @@ void PositionalTruss::ComputeResidual(int &index, IntPointData &data, VecDouble 
     //Piola-Kirchhoff stress tensor
     REAL S = fYoungModulus * E;
 
-    VecDouble DeltaY = (data.fAxes1 * 2.);
+    SmallVecR DeltaY = (data.fAxes1 * 2.);
 
     // Residual vector
     for (int b = 0; b < nphi; b++){

@@ -12,12 +12,16 @@
 
 namespace {
 
-// Bounding box of each candidate element of cmesh (material == material and the
-// mesh dimension), stored as bbox[2*dim*e + 2*k] = min_k, bbox[2*dim*e + 2*k + 1]
-// = max_k. The box is enlarged by 5% of its largest side, which covers the
-// tolerance accepted by searchNodeCorrespondence (parametric coordinates up to
-// 1% outside the element) and curved (quadratic) edges.
-void BuildSearchBoxes(CompMesh *cmesh, int material,
+// Bounding box of each candidate element of cmesh (elements for which
+// isCandidateElement returns true), stored as bbox[2*dim*e + 2*k] = min_k,
+// bbox[2*dim*e + 2*k + 1] = max_k, with dim the mesh dimension. The box is
+// enlarged by 5% of its largest side, which covers the tolerance accepted by
+// searchNodeCorrespondence (parametric coordinates up to 1% outside the element)
+// and curved (quadratic) edges. For lower-dimensional elements (e.g. lines in a
+// 2D mesh) the box of a straight element is flat in one direction; the margin of
+// 5% of its length still contains every point lying on the element.
+template <class Filter>
+void BuildSearchBoxes(CompMesh *cmesh, Filter isCandidateElement,
                       std::vector<char> &isCandidate, std::vector<REAL> &bbox){
 
     const int dim = cmesh->Dimension();
@@ -28,8 +32,7 @@ void BuildSearchBoxes(CompMesh *cmesh, int material,
     for (int e = 0; e < nel; e++){
         Element *el = cmesh->ElementVec()[e];
         if (!el || !el->Reference()) continue;
-        if (el->Reference()->Material() != material) continue;
-        if (el->Dimension() != dim) continue;
+        if (!isCandidateElement(el)) continue;
         isCandidate[e] = 1;
 
         REAL *box = &bbox[2*dim*e];
@@ -87,7 +90,11 @@ void MEFGGlobalLocalTools::LocalToGlobalCorrespondence(CompMesh *cmeshG, CompMes
     // contains the point, instead of in every element of the mesh.
     std::vector<char> isCandidate;
     std::vector<REAL> bbox;
-    BuildSearchBoxes(cmeshG, overlappingRegion, isCandidate, bbox);
+    const int dimG = cmeshG->Dimension();
+    BuildSearchBoxes(cmeshG,
+                     [&](Element *el){ return el->Reference()->Material() == overlappingRegion &&
+                                              el->Dimension() == dimG; },
+                     isCandidate, bbox);
 
     for (int i=0; i<cmeshL->NElements(); i++){
         if(cmeshL->ElementVec()[i]->Dimension() == cmeshL->Dimension() || cmeshL->ElementVec()[i]->Reference()->Material() == overlappingNHDirichletBoundary){
@@ -144,6 +151,14 @@ void MEFGGlobalLocalTools::LocalToGlobalCorrespondenceBoundary(CompMesh *cmeshG,
     MatrixDouble globalNode;
     int elCorr;
 
+    // Candidate global elements (lower-dimensional ones, as in the search below)
+    // and their bounding boxes: the Newton search only runs where the point can be.
+    std::vector<char> isCandidate;
+    std::vector<REAL> bbox;
+    const int dimG = cmeshG->Dimension();
+    BuildSearchBoxes(cmeshG, [&](Element *el){ return el->Dimension() != dimG; },
+                     isCandidate, bbox);
+
     for (int i=0; i<cmeshL->NElements(); i++){
         localElement = cmeshL->ElementVec()[i];
         if (!localElement) continue;
@@ -165,7 +180,8 @@ void MEFGGlobalLocalTools::LocalToGlobalCorrespondenceBoundary(CompMesh *cmeshG,
             for(int k = 0; k < dimension; k++) x[k] = localElement->getIntegPointCoordinatesValue(index)[k];
 
             for (elCorr; elCorr<cmeshG->NElements(); elCorr++){
-                if(cmeshG->ElementVec()[elCorr]->Dimension() == cmeshG->Dimension()) continue;
+                if (!isCandidate[elCorr]) continue;
+                if (!InsideBox(bbox, elCorr, dimension, x)) continue;
                 globalElement = cmeshG->ElementVec()[elCorr];
 
                 if(CompMeshTools ::searchNodeCorrespondence(x, cmeshG, elCorr, xsiCorr, globalElement)){

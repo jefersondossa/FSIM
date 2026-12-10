@@ -45,12 +45,15 @@ void ElementEnriched::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecD
     int DIM = fLocalElement->Dimension();
     int index = 0;
     //int elGlobalIndex = globalElementCorrespondence->at(fLocalElement->Index());
-    MatrixDouble elGlobalXsi = globalNodeCorrespondence->at(fLocalElement->Index());
+    const MatrixDouble &elGlobalXsi = globalNodeCorrespondence->at(fLocalElement->Index());
     // auto intrule = fLeftElement->GetIntRule();
     ElementMixed *mixedGlobal = dynamic_cast<ElementMixed*>(fGlobalElement);
     ElementMixed *mixedLocal = dynamic_cast<ElementMixed*>(fLocalElement);
 
     // fGlobalElement->IntegrationData().fJacA1 = 0;
+
+    // Integration data of the global sub-elements (mixed case)
+    std::vector<IntPointData *> data(2);
 
     for(int it = 0; it < fLocalElement->getNumberOfIntegrationPoints(); it++){
 
@@ -71,7 +74,6 @@ void ElementEnriched::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecD
 
         //Computes spatial derivatives
         fLocalElement->ComputeSpatialDerivatives();
-        std::vector<IntPointData *> data(2);
         if (mixedGlobal){
             for (int i = 0; i < mixedGlobal->SubElements().size(); i++){
                 mixedGlobal->SubElements()[i]->IntegrationData().fAdimCoord = fGlobalElement->IntegrationData().fAdimCoord;
@@ -244,7 +246,7 @@ void ElementEnriched::ComputeError(VecDouble &errors){
     // Parametric coordinates, in the GLOBAL element, of each integration point of
     // the LOCAL element: row = integration point, column = parametric direction.
     // Computed beforehand by MEFGGlobalLocalTools::LocalToGlobalCorrespondence.
-    MatrixDouble elGlobalXsi = globalNodeCorrespondence->at(fLocalElement->Index());
+    const MatrixDouble &elGlobalXsi = globalNodeCorrespondence->at(fLocalElement->Index());
 
     // Integration-point data of the (outer) elements, used to compute the
     // jacobian. In the mixed case it is copied to the sub-elements afterwards.
@@ -417,328 +419,205 @@ void ElementEnriched::EnrichedDisplacement(IntPointData &gdisp, IntPointData &ld
 
 
 
+//------------------------------------------------------------------------------
+// Local DOF reordering of the enrichment
+//------------------------------------------------------------------------------
+// The enrichment weak forms compute the element matrix with one enriched block
+// per shape function of the global element (enriched or not):
+//
+//   [ standard DOFs | enriched DOFs of global connect 0, 1, ..., n-1 (| pressure) ]
+//
+// The element connectivity, however, contains only the enriched connects that
+// exist. AccountForEnrichment* keeps the rows/columns of the existing DOFs, in
+// the order of the connectivity, and drops the others. The map is the same for
+// every call (it depends only on the connectivity), so it is built once and
+// stored in fKeptDofs: new DOF a <- old DOF fKeptDofs[a].
+//------------------------------------------------------------------------------
+
 void ElementEnriched::AccountForEnrichment(MatrixDouble &Stiffness, VecDouble &Rhs){
 
-    //Resize the stiffnes matrix and vector to account only the enriched DOFs
-    int nDOFcorrect=0;
-    int nglobalDOF = fGlobalElement->NLocDOF();
-    for (int i = 0; i < fConnect.size(); i++){
-        Connect *c = fConnect[i];
-        nDOFcorrect += c->GetNStateVariables() * c->GetNShapeFunctions();
+    if (!fDofMapReady){
+        if (!BuildEnrichmentDofMap(static_cast<int>(Stiffness.rows()))) return;
     }
-
-    MatrixDouble StiffnessCorrect(nDOFcorrect, nDOFcorrect);
-    VecDouble RhsCorrect(nDOFcorrect);
-    StiffnessCorrect.setZero(); RhsCorrect.setZero();
-    //Account the standard DOFs in the stiffness matrix and rhs vector
-    for (int i = 0; i < nglobalDOF; i++){
-        RhsCorrect[i] = Rhs[i];
-        for (int j = 0; j < nglobalDOF; j++){
-            StiffnessCorrect(i,j) = Stiffness(i,j);   
-        }
-    }
-
-    //Account the enriched DOFs in the stiffness matrix and rhs vector
-    std::set<int> locIndexes;
-    std::map<int,int> locIndToEnrichIndex;
-    auto globalConnects = fGlobalElement->getConnectivity();
-    for (size_t i = 0; i < globalConnects.size(); i++){
-        // find() instead of operator[]: operator[] would insert every non-enriched
-        // connect in the map with value 0, and code that reads the map later
-        // (e.g. GatherEnrichedDOFs) would take connect 0 as an enriched connect.
-        auto itEnr = connectEnrichment->find(globalConnects[i]->Index());
-        if (itEnr == connectEnrichment->end() || itEnr->second <= 0) continue;
-        int enrichConnectIndex = itEnr->second;
-        Connect *c = nullptr;
-        int locConnectIndex = -1;
-        for(int ic = 0; ic < fConnect.size(); ic++) {
-            if(fConnect[ic]->Index() == enrichConnectIndex) {
-                c = fConnect[ic];
-                locConnectIndex = ic;
-                locIndToEnrichIndex[locConnectIndex-fGlobalElement->NSides()] = i;
-                break;
-            }
-        }
-        if (!c){
-            // The enriched connect is not in this element's connectivity
-            PanicButton();
-            return;
-        }
-        locConnectIndex -= fGlobalElement->NSides();
-        locIndexes.insert(locConnectIndex);
-        int nshapei = c->GetNShapeFunctions();
-        int nstatei = c->GetNStateVariables();
-        for (int j = 0; j < nshapei*nstatei; j++){
-            RhsCorrect[nglobalDOF + locConnectIndex*nstatei + j] = Rhs[nglobalDOF + i*nstatei + j];
-            //Global DOFs x Enriched DOFs
-            for (int k = 0; k < nglobalDOF; k++){
-                StiffnessCorrect(nglobalDOF + locConnectIndex*nstatei + j,k) = Stiffness(nglobalDOF + i*nstatei + j, k);   
-                StiffnessCorrect(k,nglobalDOF + locConnectIndex*nstatei + j) = Stiffness(k,nglobalDOF + i*nstatei + j);   
-            }
-            for (int k = 0; k < nshapei*nstatei; k++){
-                //Enriched DOFs x Enriched DOFs - Diagonal
-                StiffnessCorrect(nglobalDOF + locConnectIndex*nstatei + j,nglobalDOF + locConnectIndex*nstatei + k) = Stiffness(nglobalDOF + i*nstatei + j,nglobalDOF + i*nstatei + k);   
-                //Enriched DOFs x Enriched DOFs - Off-diagonal
-                for (auto locconnect:locIndexes){
-                    if (locconnect == locConnectIndex) continue;
-                    StiffnessCorrect(nglobalDOF + locConnectIndex*nstatei + j,nglobalDOF + locconnect*nstatei + k) = Stiffness(nglobalDOF + i*nstatei + j,nglobalDOF + locIndToEnrichIndex[locconnect]*nstatei + k);
-                    StiffnessCorrect(nglobalDOF + locconnect*nstatei + k,nglobalDOF + locConnectIndex*nstatei + j) = Stiffness(nglobalDOF + locIndToEnrichIndex[locconnect]*nstatei + k,nglobalDOF + i*nstatei + j);
-                }
-            }
-        }
-    }
-    // std::cout << "Stiffness before \n" << jacobianNRMatrix << '\n';
-    // std::cout << "Rhs \n" << rhsVector << '\n';
-
-    
-    Stiffness = StiffnessCorrect;
-    Rhs = RhsCorrect;
-
+    if (fDofMapIdentity) return;
+    ApplyEnrichmentDofMap(Stiffness, Rhs);
 }
 
+void ElementEnriched::AccountForEnrichmentMixed(MatrixDouble &Stiffness, VecDouble &Rhs){
 
-void ElementEnriched::AccountForEnrichmentMixed(MatrixDouble &Stiffness,
-                                                VecDouble &Rhs)
-{
-    if (this->Dimension() != this->Mesh()->Dimension()) return;
+    if (!fDofMapReady){
+        if (!BuildEnrichmentDofMapMixed(static_cast<int>(Stiffness.rows()))) return;
+    }
+    if (fDofMapIdentity) return;
+    ApplyEnrichmentDofMap(Stiffness, Rhs);
+}
+
+void ElementEnriched::ApplyEnrichmentDofMap(MatrixDouble &Stiffness, VecDouble &Rhs) const {
+
+    const int n = static_cast<int>(fKeptDofs.size());
+    MatrixDouble StiffnessCorrect(n, n);
+    VecDouble RhsCorrect(n);
+
+    for (int b = 0; b < n; b++){
+        const int jold = fKeptDofs[b];
+        for (int a = 0; a < n; a++){
+            const int iold = fKeptDofs[a];
+            StiffnessCorrect(a,b) = (iold < 0 || jold < 0) ? 0. : Stiffness(iold, jold);
+        }
+        RhsCorrect[b] = (jold < 0) ? 0. : Rhs[jold];
+    }
+
+    Stiffness.swap(StiffnessCorrect);
+    Rhs.swap(RhsCorrect);
+}
+
+// Standard (Elasticity2D-like) enrichment. Old layout, with nglobalDOF the number
+// of DOFs of the global element and nstate DOFs per connect:
+//   [0, nglobalDOF)                         standard DOFs
+//   nglobalDOF + i*nstate + j               enriched DOF j of global connect i
+// New layout: standard DOFs, then the enriched connects in the order of
+// fConnect (fConnect = global connects followed by the enriched connects).
+bool ElementEnriched::BuildEnrichmentDofMap(int nOldDofs){
+
+    const int nglobalDOF = fGlobalElement->NLocDOF();
+    const int nGlobalConnects = fGlobalElement->NSides();
+
+    int nNewDofs = 0;
+    for (Connect *c : fConnect) nNewDofs += c->GetNStateVariables() * c->GetNShapeFunctions();
+
+    fKeptDofs.assign(nNewDofs, -1);
+    for (int i = 0; i < nglobalDOF && i < nNewDofs; i++) fKeptDofs[i] = i;
+
+    auto &globalConnects = fGlobalElement->getConnectivity();
+    for (size_t i = 0; i < globalConnects.size(); i++){
+        // find() (not operator[]): operator[] would insert non-enriched connects
+        // in the map with value 0
+        auto itEnr = connectEnrichment->find(globalConnects[i]->Index());
+        if (itEnr == connectEnrichment->end() || itEnr->second <= 0) continue;
+
+        int ic = -1;
+        for (int k = 0; k < static_cast<int>(fConnect.size()); k++){
+            if (fConnect[k]->Index() == itEnr->second){ ic = k; break; }
+        }
+        if (ic < 0){
+            // The enriched connect is not in this element's connectivity
+            PanicButton();
+            return false;
+        }
+        const int locConnectIndex = ic - nGlobalConnects;
+        const int nstate = fConnect[ic]->GetNStateVariables();
+        const int ndof   = fConnect[ic]->GetNShapeFunctions() * nstate;
+        for (int j = 0; j < ndof; j++){
+            const int inew = nglobalDOF + locConnectIndex*nstate + j;
+            const int iold = nglobalDOF + static_cast<int>(i)*nstate + j;
+            if (inew < 0 || inew >= nNewDofs || iold >= nOldDofs){
+                PanicButton();
+                return false;
+            }
+            fKeptDofs[inew] = iold;
+        }
+    }
+
+    fDofMapIdentity = false;
+    fDofMapReady = true;
+    return true;
+}
+
+// Mixed (displacement + pressure) enrichment. Old layout:
+//   [0, nglobalDOF)                         standard displacement DOFs
+//   oldEnrichedStart[i] + j                 enriched DOF j of displacement connect i
+//   oldPressureOffset + ...                 pressure DOFs
+// New layout: standard displacement DOFs, enriched connects (in the order of
+// fConnect) and pressure DOFs.
+bool ElementEnriched::BuildEnrichmentDofMapMixed(int nOldDofs){
+
+    // Boundary enriched elements: matrix used as computed
+    if (this->Dimension() != this->Mesh()->Dimension()){
+        fKeptDofs.clear();
+        fDofMapIdentity = true;
+        fDofMapReady = true;
+        return true;
+    }
 
     ElementMixed *mixed = dynamic_cast<ElementMixed*>(fGlobalElement);
     if (!mixed) {
         PanicButton();
-        return;
+        return false;
     }
 
-    if (Stiffness.rows() != Stiffness.cols()) {
-        PanicButton();
-        return;
-    }
-
-    if (Rhs.size() != Stiffness.rows()) {
-        PanicButton();
-        return;
-    }
-
-    auto globalConnects = fGlobalElement->getConnectivity();
-
+    auto &globalConnects = fGlobalElement->getConnectivity();
     const int nGlobalConnects = static_cast<int>(globalConnects.size());
-    const int nPressureConnects =
-        static_cast<int>(mixed->SubElements()[1]->getConnectivity().size());
-
+    const int nPressureConnects = static_cast<int>(mixed->SubElements()[1]->getConnectivity().size());
     if (nPressureConnects > nGlobalConnects) {
         PanicButton();
-        return;
+        return false;
     }
-
     const int nDispGlobalConnects = nGlobalConnects - nPressureConnects;
-
     const int nglobalDOF = mixed->SubElements()[0]->NLocDOF();
 
-    // ------------------------------------------------------------
-    // Original assumed layout:
-    //
-    // [ standard displacement DOFs ]
-    // [ candidate enriched displacement DOFs ]
-    // [ pressure DOFs ]
-    // ------------------------------------------------------------
-
-    std::vector<int> keptOldDofs;
-
-    // ------------------------------------------------------------
-    // 1. Keep standard displacement DOFs
-    // ------------------------------------------------------------
-    for (int idof = 0; idof < nglobalDOF; idof++) {
-        keptOldDofs.push_back(idof);
-    }
-
-    // ------------------------------------------------------------
-    // 2. Build accumulated offsets for candidate enriched DOFs
-    // ------------------------------------------------------------
+    // Start of the enriched block of each displacement connect (old layout)
     std::vector<int> oldEnrichedStart(nDispGlobalConnects + 1, 0);
     oldEnrichedStart[0] = nglobalDOF;
-
     for (int ic = 0; ic < nDispGlobalConnects; ic++) {
-
         Connect *c = globalConnects[ic];
-
-        const int ndof =
-            c->GetNShapeFunctions() *
-            c->GetNStateVariables();
-
-        oldEnrichedStart[ic + 1] = oldEnrichedStart[ic] + ndof;
+        oldEnrichedStart[ic + 1] = oldEnrichedStart[ic] + c->GetNShapeFunctions() * c->GetNStateVariables();
     }
-
     const int oldPressureOffset = oldEnrichedStart[nDispGlobalConnects];
 
-    // ------------------------------------------------------------
-    // 3. Identify existing enriched connects in this element
-    // ------------------------------------------------------------
-    struct EnrichedInfo {
-        int localConnectIndex;
-        int globalDispConnectIndex;
-        int oldStart;
-        int ndof;
-    };
-
+    // Enriched connects present in this element, sorted by position in fConnect
+    struct EnrichedInfo { int localConnectIndex; int oldStart; int ndof; };
     std::vector<EnrichedInfo> enrichedInfos;
-
     for (int ig = 0; ig < nDispGlobalConnects; ig++) {
+        auto it = connectEnrichment->find(globalConnects[ig]->Index());
+        if (it == connectEnrichment->end() || it->second <= 0) continue;
 
-        const int globalConnectIndex = globalConnects[ig]->Index();
-
-        auto it = connectEnrichment->find(globalConnectIndex);
-        if (it == connectEnrichment->end()) continue;
-
-        const int enrichedConnectIndex = it->second;
-
-        Connect *localConnect = nullptr;
         int localConnectIndex = -1;
-
         for (int iloc = 0; iloc < static_cast<int>(fConnect.size()); iloc++) {
-            if (fConnect[iloc]->Index() == enrichedConnectIndex) {
-                localConnect = fConnect[iloc];
-                localConnectIndex = iloc;
-                break;
-            }
+            if (fConnect[iloc]->Index() == it->second) { localConnectIndex = iloc; break; }
         }
-
-        if (!localConnect || localConnectIndex < 0) {
+        if (localConnectIndex < 0) {
             PanicButton();
-            return;
+            return false;
         }
-
-        const int ndof =
-            localConnect->GetNShapeFunctions() *
-            localConnect->GetNStateVariables();
-
-        const int oldStart = oldEnrichedStart[ig];
-
-        enrichedInfos.push_back({
-            localConnectIndex,
-            ig,
-            oldStart,
-            ndof
-        });
+        Connect *c = fConnect[localConnectIndex];
+        enrichedInfos.push_back({localConnectIndex, oldEnrichedStart[ig],
+                                 c->GetNShapeFunctions() * c->GetNStateVariables()});
     }
+    std::sort(enrichedInfos.begin(), enrichedInfos.end(),
+              [](const EnrichedInfo &a, const EnrichedInfo &b) {
+                  return a.localConnectIndex < b.localConnectIndex;
+              });
 
-    std::sort(
-        enrichedInfos.begin(),
-        enrichedInfos.end(),
-        [](const EnrichedInfo &a, const EnrichedInfo &b) {
-            return a.localConnectIndex < b.localConnectIndex;
-        }
-    );
-
-    // ------------------------------------------------------------
-    // 4. Keep enriched DOFs that actually exist in this element
-    // ------------------------------------------------------------
+    // New -> old
+    fKeptDofs.clear();
+    for (int idof = 0; idof < nglobalDOF; idof++) fKeptDofs.push_back(idof);
     for (const auto &info : enrichedInfos) {
-
-        for (int idof = 0; idof < info.ndof; idof++) {
-
-            const int oldDof = info.oldStart + idof;
-
-            if (oldDof < 0 || oldDof >= Stiffness.rows()) {
-                PanicButton();
-                return;
-            }
-
-            keptOldDofs.push_back(oldDof);
-        }
+        for (int idof = 0; idof < info.ndof; idof++) fKeptDofs.push_back(info.oldStart + idof);
     }
-
-    // ------------------------------------------------------------
-    // 5. Keep pressure DOFs
-    // ------------------------------------------------------------
-    const int pressureStartConnect =
-        static_cast<int>(fConnect.size()) - nPressureConnects;
-
+    const int pressureStartConnect = static_cast<int>(fConnect.size()) - nPressureConnects;
     if (pressureStartConnect < 0) {
         PanicButton();
-        return;
+        return false;
     }
-
     int pressureOffset = 0;
-
-    for (int ic = pressureStartConnect;
-         ic < static_cast<int>(fConnect.size());
-         ic++)
-    {
+    for (int ic = pressureStartConnect; ic < static_cast<int>(fConnect.size()); ic++) {
         Connect *c = fConnect[ic];
-
-        const int ndof =
-            c->GetNShapeFunctions() *
-            c->GetNStateVariables();
-
-        for (int idof = 0; idof < ndof; idof++) {
-
-            const int oldDof =
-                oldPressureOffset +
-                pressureOffset +
-                idof;
-
-            if (oldDof < 0 || oldDof >= Stiffness.rows()) {
-                PanicButton();
-                return;
-            }
-
-            keptOldDofs.push_back(oldDof);
-        }
-
+        const int ndof = c->GetNShapeFunctions() * c->GetNStateVariables();
+        for (int idof = 0; idof < ndof; idof++) fKeptDofs.push_back(oldPressureOffset + pressureOffset + idof);
         pressureOffset += ndof;
     }
 
-    // ------------------------------------------------------------
-    // 6. Build old-to-new DOF map
-    // ------------------------------------------------------------
-    std::vector<int> oldToNew(Stiffness.rows(), -1);
-
-    for (int newDof = 0; newDof < static_cast<int>(keptOldDofs.size()); newDof++) {
-
-        const int oldDof = keptOldDofs[newDof];
-
-        if (oldDof < 0 || oldDof >= Stiffness.rows()) {
+    // Consistency: every old DOF valid and used at most once
+    std::vector<char> used(nOldDofs, 0);
+    for (int iold : fKeptDofs) {
+        if (iold < 0 || iold >= nOldDofs || used[iold]) {
             PanicButton();
-            return;
+            return false;
         }
-
-        if (oldToNew[oldDof] != -1) {
-            // Same old DOF inserted twice
-            PanicButton();
-            return;
-        }
-
-        oldToNew[oldDof] = newDof;
+        used[iold] = 1;
     }
 
-    const int nCorrectDOF = static_cast<int>(keptOldDofs.size());
-
-    MatrixDouble StiffnessCorrect(nCorrectDOF, nCorrectDOF);
-    VecDouble RhsCorrect(nCorrectDOF);
-
-    StiffnessCorrect.setZero();
-    RhsCorrect.setZero();
-
-    // ------------------------------------------------------------
-    // 7. Copy RHS and stiffness matrix using the map
-    // ------------------------------------------------------------
-    for (int iold = 0; iold < Stiffness.rows(); iold++) {
-
-        const int inew = oldToNew[iold];
-
-        if (inew < 0) continue;
-
-        RhsCorrect[inew] = Rhs[iold];
-
-        for (int jold = 0; jold < Stiffness.cols(); jold++) {
-
-            const int jnew = oldToNew[jold];
-
-            if (jnew < 0) continue;
-
-            StiffnessCorrect(inew, jnew) = Stiffness(iold, jold);
-        }
-    }
-
-    Stiffness = StiffnessCorrect;
-    Rhs = RhsCorrect;
+    fDofMapIdentity = false;
+    fDofMapReady = true;
+    return true;
 }

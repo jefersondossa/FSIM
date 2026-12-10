@@ -33,7 +33,8 @@ DruckerPrager::DruckerPrager(WeakForm *elast, REAL phi, REAL psi, bool oe) : Pla
 
 void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
     
-    MatrixDouble fTangentTensor(6,6);
+    // 6x6 Voigt tangent tensor on the stack
+    Matrix6R fTangentTensor;
     fTangentTensor.setZero();
     //std::cout << "Put the tangent elastoplastic tensor here.\n";
 
@@ -68,11 +69,8 @@ void DruckerPrager::ComputeTangentStiffness(int &index, IntPointData &data, Matr
     }
 
     if (fElasticModel->Dimension() == 2){
-        VecInt order(3);
-        order[0] = XX;
-        order[1] = YY;
-        order[2] = XY;
-        MatrixDouble fTangent2D(3,3);
+        const int order[3] = {XX, YY, XY};
+        Matrix3R fTangent2D;
         for (int i = 0; i < 3; i++){
             for (int j = 0; j < 3; j++){
                 fTangent2D(i,j) = fTangentTensor(order[i],order[j]);
@@ -188,16 +186,18 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
     REAL EPBARN = data.fEffectivePlasticStrain[index];
     REAL PT = EETV * fBulkModulus;
     REAL EEVD3=EETV / 3.;
-    Tensor3D strial;
-    strial.Zero();
+    // Trial deviatoric stress in Voigt order (XX,YY,ZZ,YZ,XZ,XY), on the stack.
+    // Same storage/indices as a Tensor3D, accessed through the XX..XY macros.
+    Vector6R strial;
+    strial.setZero();
     REAL P,EPBAR;
 
-    strial.fXX() = 2. * fShearModulus * (data.fElasticStrain[index].fXX() - EEVD3);
-    strial.fYY() = 2. * fShearModulus * (data.fElasticStrain[index].fYY() - EEVD3);
-    strial.fZZ() = 2. * fShearModulus * (data.fElasticStrain[index].fZZ() - EEVD3);
-    strial.fXY() = 2. * fShearModulus * (data.fElasticStrain[index].fXY()*0.5);
+    strial[XX] = 2. * fShearModulus * (data.fElasticStrain[index].fXX() - EEVD3);
+    strial[YY] = 2. * fShearModulus * (data.fElasticStrain[index].fYY() - EEVD3);
+    strial[ZZ] = 2. * fShearModulus * (data.fElasticStrain[index].fZZ() - EEVD3);
+    strial[XY] = 2. * fShearModulus * (data.fElasticStrain[index].fXY()*0.5);
 
-    REAL VARJ2T = strial.fXY()*strial.fXY() + .5*(strial.fXX()*strial.fXX()+strial.fYY()*strial.fYY()+strial.fZZ()*strial.fZZ());
+    REAL VARJ2T = strial[XY]*strial[XY] + .5*(strial[XX]*strial[XX]+strial[YY]*strial[YY]+strial[ZZ]*strial[ZZ]);
     
     REAL fCohesion = 0.;
     fUniaxialYield(data.fEffectivePlasticStrain[index],fCohesion,fHardening);
@@ -265,20 +265,20 @@ REAL DruckerPrager::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &
         }
     }
 
-    Stress.fXX() = FACTOR * strial.fXX() + P;
-    Stress.fYY() = FACTOR * strial.fYY() + P;
-    Stress.fZZ() = FACTOR * strial.fZZ() + P;
-    Stress.fXY() = FACTOR * strial.fXY();
+    Stress.fXX() = FACTOR * strial[XX] + P;
+    Stress.fYY() = FACTOR * strial[YY] + P;
+    Stress.fZZ() = FACTOR * strial[ZZ] + P;
+    Stress.fXY() = FACTOR * strial[XY];
     
     data.fEffectivePlasticStrain[index] = EPBAR;
 
     FACTOR = FACTOR/(2.*fShearModulus);
     EEVD3 = P/(fBulkModulus*3.);
 
-    data.fElasticStrain[index].fXX() = FACTOR * strial.fXX() + EEVD3;
-    data.fElasticStrain[index].fYY() = FACTOR * strial.fYY() + EEVD3;
-    data.fElasticStrain[index].fZZ() = FACTOR * strial.fZZ() + EEVD3;
-    data.fElasticStrain[index].fXY() = FACTOR * strial.fXY()*2.;
+    data.fElasticStrain[index].fXX() = FACTOR * strial[XX] + EEVD3;
+    data.fElasticStrain[index].fYY() = FACTOR * strial[YY] + EEVD3;
+    data.fElasticStrain[index].fZZ() = FACTOR * strial[ZZ] + EEVD3;
+    data.fElasticStrain[index].fXY() = FACTOR * strial[XY]*2.;
 
     return dGamma;
 }

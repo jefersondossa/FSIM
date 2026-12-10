@@ -44,28 +44,26 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
     auto dphi_dx = data.fDPhiX0.transpose();
 
     //COMPUTE A1
-    MatrixDouble dx_dxsi = data.fA0;
-    MatrixDouble dy_dxsi = data.fA1;
     REAL j0 = data.fJacA0;
 
-    //dy_dx
-    MatrixDouble dy_dx = dy_dxsi * data.fA0Inv;
-    //jacobian
-    REAL jac = dy_dx.determinant();
+    //dy_dx (deformation gradient)
+    const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
 
     //Green-Lagrange strain tensor
-    MatrixDouble E(fDimension,fDimension);
+    SmallMatR E(fDimension,fDimension);
     for (int i = 0; i < fDimension; i++)
         for (int j = 0; j < fDimension; j++)
             E(i,j) = 0.5 * (dy_dx(0,i) * dy_dx(0,j) + dy_dx(1,i) * dy_dx(1,j));
     E(0,0) -= 0.5; E(1,1) -= 0.5;
 
-    VecDouble EAux(3);
+    const Matrix3R D = fConstitutiveMatrix;
+
+    Vector3R EAux;
     EAux[0] = E(0,0);
     EAux[1] = E(1,1);
     EAux[2] = E(0,1);
 
-    VecDouble stress = fConstitutiveMatrix * EAux;
+    Vector3R stress = D * EAux;
     SPKStress(0,0) = stress[0];
     SPKStress(1,1) = stress[1];
     SPKStress(0,1) = SPKStress(1,0) = stress[2];
@@ -73,7 +71,7 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
     //element rhs vector
     for (int a = 0; a < nphi; a++){
         for (int k = 0; k < fDimension; k++){
-            MatrixDouble dE_dyak(fDimension,fDimension);
+            SmallMatR dE_dyak(fDimension,fDimension);
             dE_dyak.setZero();
             for (int i = 0; i < fDimension; i++)
                 for (int j = 0; j < fDimension; j++)
@@ -82,13 +80,13 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
             //element tangent matrix
             for (int b = 0; b < nphi; b++){
                 for (int l = 0; l < fDimension; l++){
-                    MatrixDouble dE_dybl(fDimension,fDimension);
+                    SmallMatR dE_dybl(fDimension,fDimension);
                     dE_dybl.setZero();
                     for (int i = 0; i < fDimension; i++)
                         for (int j = 0; j < fDimension; j++)
                             dE_dybl(i,j) = 0.5 * (dphi_dx(b,i) * dy_dx(l,j) + dy_dx(l,i) * dphi_dx(b,j));
 
-                    MatrixDouble d2E_dyakbl(fDimension,fDimension);
+                    SmallMatR d2E_dyakbl(fDimension,fDimension);
                     d2E_dyakbl.setZero();
                     if (k==l)
                         for (int i = 0; i < fDimension; i++)
@@ -99,12 +97,12 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
                             for (int j = 0; j < fDimension; j++)
                                 d2E_dyakbl(i,j) = 0.0; 
 
-                    MatrixDouble dS_dybl(fDimension,fDimension);
-                    VecDouble auxdedyb(3);
+                    SmallMatR dS_dybl(fDimension,fDimension);
+                    Vector3R auxdedyb;
                     auxdedyb[0] = dE_dybl(0,0);
                     auxdedyb[1] = dE_dybl(1,1);
                     auxdedyb[2] = dE_dybl(0,1);
-                    stress = fConstitutiveMatrix * auxdedyb;
+                    stress = D * auxdedyb;
                     dS_dybl(0,0) = stress[0];
                     dS_dybl(1,1) = stress[1];
                     dS_dybl(0,1) = dS_dybl(1,0) = stress[2];
@@ -133,19 +131,15 @@ void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, Vec
     auto dphi_dx = data.fDPhiX0.transpose();
     int nphi = data.fPhi.size();
     //COMPUTE A1
-    auto dx_dxsi = data.fA0;
-    auto dy_dxsi = data.fA1;
     auto j0 = data.fJacA0;
 
     //dy_dx
-    auto dy_dx = dy_dxsi * data.fA0Inv;
-    //jacobian
-    auto jac = data.fJacA1;
+    const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
 
     //element rhs vector
     for (int a = 0; a < nphi; a++){
         for (int k = 0; k < fDimension; k++){
-            MatrixDouble dE_dyak(fDimension,fDimension);
+            SmallMatR dE_dyak(fDimension,fDimension);
             dE_dyak.setZero();
             for (int i = 0; i < fDimension; i++)
                 for (int j = 0; j < fDimension; j++)
@@ -165,24 +159,20 @@ void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, Vec
 
 void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs, Tensor3D &Stress){
 
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     int nphi = data.fPhi.size();
     //COMPUTE A1
-    auto dx_dxsi = data.fA0;
-    auto dy_dxsi = data.fA1;
     auto j0 = data.fJacA0;
 
     //dy_dx
-    auto dy_dx = dy_dxsi * data.fA0Inv;
-    //jacobian
-    auto jac = data.fJacA1;
+    const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
 
     MatrixDouble matStress = Stress.MatrixForm();
 
     //element rhs vector
     for (int a = 0; a < nphi; a++){
         for (int k = 0; k < fDimension; k++){
-            MatrixDouble dE_dyak(fDimension,fDimension);
+            SmallMatR dE_dyak(fDimension,fDimension);
             dE_dyak.setZero();
             for (int i = 0; i < fDimension; i++)
                 for (int j = 0; j < fDimension; j++)
@@ -278,33 +268,36 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
 
     //Sigma X
     if (var == 2){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = data.fDSolDx(0,0);
         epsilon[1] = data.fDSolDx(1,1);
         epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[0];
         return;
     };
 
     //Sigma Y
     if (var == 3){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = data.fDSolDx(0,0);
         epsilon[1] = data.fDSolDx(1,1);
         epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[1];
         return;
     };
 
     //Tau XY
     if (var == 4){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = data.fDSolDx(0,0);
         epsilon[1] = data.fDSolDx(1,1);
         epsilon[2] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[2];
         return;
     };
@@ -345,33 +338,36 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
     
     //Exact Sigma X
     if (var == 9){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = gradDisp(0,0);
         epsilon[1] = gradDisp(1,1);
         epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[0];
         return;
     };
 
     //Exact Sigma Y
     if (var == 10){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = gradDisp(0,0);
         epsilon[1] = gradDisp(1,1);
         epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[1];
         return;
     };
 
     //Exact Tau XY
     if (var == 11){
-        VecDouble epsilon(3);
+        Vector3R epsilon;
         epsilon[0] = gradDisp(0,0);
         epsilon[1] = gradDisp(1,1);
         epsilon[2] = gradDisp(0,1)+gradDisp(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix3R D = fConstitutiveMatrix;
+        const Vector3R sigma = D * epsilon;
         Sol[0] = sigma[2];
         return;
     };
@@ -403,17 +399,17 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
     //Stress
     if (var == 16){
         //dy_dx
-        MatrixDouble dy_dx = data.fA1 * data.fA0Inv;
+        const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
         //jacobian
         REAL jac = dy_dx.determinant();
 
         //Green-Lagrange strain tensor
-        MatrixDouble E(fDimension,fDimension);
+        SmallMatR E(fDimension,fDimension);
         for (int i = 0; i < fDimension; i++)
             for (int j = 0; j < fDimension; j++)
                 E(i,j) = 0.5 * (dy_dx(0,i) * dy_dx(0,j) + dy_dx(1,i) * dy_dx(1,j));
         E(0,0) -= 0.5; E(1,1) -= 0.5;
-        MatrixDouble constitutive(2,2);
+        Matrix2R constitutive;
         //Second Piola-Kirchhoff stress tensor
         if (fPlaneStress){
             constitutive(0,0) = fYoungModulus / (1.0-(fPoissonRatio*fPoissonRatio)) * (E(0,0) + fPoissonRatio * E(1,1));
@@ -428,7 +424,7 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
             constitutive(1,1) = prop1 *(prop2 * E(1,1) + fPoissonRatio * E(0,0));    
             constitutive(0,1) = constitutive(1,0) = prop3 * E(1,0);      
         }
-        auto sigma = dy_dx * constitutive * dy_dx.transpose() / jac;
+        const SmallMatR sigma = dy_dx * constitutive * dy_dx.transpose() / jac;
         Sol[0] = sigma(0,0);
         Sol[1] = sigma(1,1);
         Sol[2] = sigma(0,1);
@@ -437,12 +433,12 @@ void ElasticityPositional2D::Solution(IntPointData &data, int var, VecDouble &So
 
     if (var == 19){
         //dy_dx
-        MatrixDouble dy_dx = data.fA1 * data.fA0Inv;
-        MatrixDouble dy_dxPrev = data.fA1Prev * data.fA0Inv;
+        const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
+        const SmallMatR dy_dxPrev = data.fA1Prev * data.fA0Inv;
 
         //Green-Lagrange strain tensor
-        MatrixDouble E(fDimension,fDimension);
-        MatrixDouble EPrev(fDimension,fDimension);
+        SmallMatR E(fDimension,fDimension);
+        SmallMatR EPrev(fDimension,fDimension);
         for (int i = 0; i < fDimension; i++){
             for (int j = 0; j < fDimension; j++){
                 E(i,j) = 0.5 * (dy_dx(0,i) * dy_dx(0,j) + dy_dx(1,i) * dy_dx(1,j));

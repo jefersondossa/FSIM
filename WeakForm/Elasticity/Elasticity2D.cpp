@@ -49,19 +49,28 @@ void Elasticity2D::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
     }
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index] * fThickness;
-    int nphi = data.fPhi.size();
-    MatrixDouble matB(3,2*nphi);
-    matB.setZero();
-    auto matBT=matB.transpose();
+    const int nphi = data.fPhi.size();
+    const int ndof = 2*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "Elasticity2D::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
 
+    // B (3 x 2nphi)
+    StrainMatrix2D matB(3, ndof);
+    matB.setZero();
     for (int j = 0; j < nphi; j++){
         matB(0,2*j  ) = data.fDPhiX0(0,j);
         matB(1,2*j+1) = data.fDPhiX0(1,j);
         matB(2,2*j  ) = data.fDPhiX0(1,j);
         matB(2,2*j+1) = data.fDPhiX0(0,j);
     }
-    
-    Stiffness += matB.transpose() * fConstitutiveMatrix * matB * WJ;
+
+    const Matrix3R D = fConstitutiveMatrix;
+    StrainMatrix2D DBWJ = (D * matB) * WJ;
+
+    // K += B^T (D B WJ), written straight into the element matrix
+    Stiffness.topLeftCorner(ndof, ndof).noalias() += matB.transpose() * DBWJ;
 
     // std::cout << "Stiffness =\n"<< Stiffness << std::endl;
 }
@@ -124,26 +133,21 @@ void Elasticity2D::ComputeError(IntPointData &data, VecDouble &errors){
                   (uExact[1]-data.fSol[1])*(uExact[1]-data.fSol[1]))
                   * WJ;
 
-    VecDouble exactStrain(3);
+    // Fixed-size (stack) strain/stress vectors
+    const Matrix3R D = fConstitutiveMatrix;
+
+    Vector3R exactStrain;
     exactStrain(0) = DuExact(0,0);
     exactStrain(1) = DuExact(1,1);
     exactStrain(2) = (DuExact(1,0) + DuExact(0,1));
-    auto exactStress = fConstitutiveMatrix * exactStrain;
 
-    VecDouble StrainMEF(3);
+    Vector3R StrainMEF;
     StrainMEF(0) = data.fDSolDx(0,0);
     StrainMEF(1) = data.fDSolDx(1,1);
     StrainMEF(2) = (data.fDSolDx(1,0) + data.fDSolDx(0,1));
-    auto StressMEF = fConstitutiveMatrix * StrainMEF;
 
-    VecDouble dStrain = StrainMEF - exactStrain;            // (dex, dey, dgxy)
-    VecDouble dStress = fConstitutiveMatrix * dStrain;      // (sigx, sigy, sigxy)
-
-
-
-    REAL sigx = StressMEF[0] - exactStress[0];
-    REAL sigy = StressMEF[1] - exactStress[1];
-    REAL sigxy = StressMEF[2] - exactStress[2];
+    const Vector3R dStrain = StrainMEF - exactStrain;       // (dex, dey, dgxy)
+    const Vector3R dStress = D * dStrain;                   // (sigx, sigy, sigxy)
 
     // Energy norm
     errors[1] += dStress.dot(dStrain)*WJ;

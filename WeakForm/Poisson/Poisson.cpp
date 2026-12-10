@@ -121,10 +121,11 @@ void Poisson::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Derivative
     if (var == 2){
-        MatrixDouble aux = data.fAxes0 * data.fDSolDx.transpose();
-        Sol[0] = aux(0,0);
-        if (fDimension > 1) Sol[1] = aux(1,0);
-        if (fDimension == 3) Sol[2] = aux(2,0);
+        // only the first column of fAxes0 * fDSolDx^T is used (fAxes0 is 3 x dim)
+        const SmallVecR aux = data.fAxes0 * data.fDSolDx.row(0).transpose();
+        Sol[0] = aux(0);
+        if (fDimension > 1) Sol[1] = aux(1);
+        if (fDimension == 3) Sol[2] = aux(2);
         return;
     };
 

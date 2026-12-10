@@ -120,11 +120,8 @@ void ElementWithMem<compshape>::ComputeElContribution(MatrixDouble &jacobianNRMa
     
     for(int it = 0; it < this->fIntRule.NPoints(); it++){
         if (fPlasticityModel->Dimension() == 2){
-            VecInt order(3);
-            order[0] = XX;
-            order[1] = YY;
-            order[2] = XY;
-            MatrixDouble fTangent2D(3,3);
+            const int order[3] = {XX, YY, XY};
+            Matrix3R fTangent2D;
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
                     fTangent2D(i,j) = fElasticConstitutiveMatrix(order[i],order[j]);
@@ -200,11 +197,8 @@ void ElementWithMem<compshape>::ComputeElContribution(MatrixDouble &jacobianNRMa
     
     for(int it = 0; it < this->fIntRule.NPoints(); it++){
         if (fPlasticityModel->Dimension() == 2){
-            VecInt order(3);
-            order[0] = XX;
-            order[1] = YY;
-            order[2] = XY;
-            MatrixDouble fTangent2D(3,3);
+            const int order[3] = {XX, YY, XY};
+            Matrix3R fTangent2D;
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
                     fTangent2D(i,j) = fElasticConstitutiveMatrix(order[i],order[j]);
@@ -280,11 +274,8 @@ void ElementWithMem<compshape>::ComputeElContribution(VecDouble &rhsVector){
     
     for(int it = 0; it < this->fIntRule.NPoints(); it++){
         if (fPlasticityModel->Dimension() == 2){
-            VecInt order(3);
-            order[0] = XX;
-            order[1] = YY;
-            order[2] = XY;
-            MatrixDouble fTangent2D(3,3);
+            const int order[3] = {XX, YY, XY};
+            Matrix3R fTangent2D;
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
                     fTangent2D(i,j) = fElasticConstitutiveMatrix(order[i],order[j]);

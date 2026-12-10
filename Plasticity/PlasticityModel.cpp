@@ -208,7 +208,13 @@ void PlasticityModel::ComputeResidual(int &index, IntPointData &data, VecDouble 
     int nphi = data.fPhi.size();
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index] * fThickness;
-    MatrixDouble matB;
+    // B matrix: 3 x 2nphi (2D) or 6 x 3nphi (3D), stored on the stack
+    const int ndof = fDimension*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "PlasticityModel::ComputeResidual: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 6, kMaxStrainCols> matB;
 
     if (this->Dimension() == 2){
         matB.resize(3,2*nphi);
@@ -241,7 +247,8 @@ void PlasticityModel::ComputeResidual(int &index, IntPointData &data, VecDouble 
     VecDouble x_ = data.fX;
     if (force) force(x_,forcingF);
     
-    VecDouble stress;
+    // Stress in Voigt notation (3 or 6 components), stored on the stack
+    Eigen::Matrix<REAL, Eigen::Dynamic, 1, Eigen::ColMajor, 6, 1> stress;
 
     if (fDimension == 2){
         stress.resize(3);
@@ -260,7 +267,7 @@ void PlasticityModel::ComputeResidual(int &index, IntPointData &data, VecDouble 
     
 
     // Rhs -= matB.transpose() * fElasticModel->ConstitutiveMatrix() * strain * WJ;
-    Rhs -= matB.transpose() * stress * WJ;
+    Rhs.noalias() -= matB.transpose() * (stress * WJ);
 
     for (int i = nphi; i--; ){
         REAL shapeFi = data.fPhi[i];

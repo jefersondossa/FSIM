@@ -49,15 +49,12 @@ void GlobalLocalEnrichment::ComputeStiffness(int &index, IntPointData &localdata
     }
 
     REAL WJ = localdata.fWeight * localdata.fJacA0;
-    int nphi = globaldata.fPhi.size();
-
-    MatrixDouble matB(3,2*nphi);
-    MatrixDouble matBEnr(3,2*nphi);
-    MatrixDouble matBTot(3, (matB.cols()+matBEnr.cols()));
-
-    matB.setZero();
-    matBEnr.setZero();
-    matBTot.setZero();
+    const int nphi = globaldata.fPhi.size();
+    const int ndof = 4*nphi;   // 2 standard + 2 enriched DOFs per shape function
+    if (ndof > kMaxStrainCols){
+        std::cout << "GlobalLocalEnrichment::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
 
     REAL uXInterp = localdata.fSol[0];
     REAL uYInterp = localdata.fSol[1];
@@ -66,28 +63,31 @@ void GlobalLocalEnrichment::ComputeStiffness(int &index, IntPointData &localdata
     REAL dUxdy = localdata.fDSolDx(0,1);
     REAL dUydx = localdata.fDSolDx(1,0);
 
+    // B = [B_standard, B_enriched] (3 x 4nphi), on the stack. Columns 0..2nphi-1
+    // are the standard DOFs, columns 2nphi..4nphi-1 the enriched ones
+    StrainMatrix2D matBTot(3, ndof);
+    matBTot.setZero();
+    const int off = 2*nphi;
     for (int j = 0; j < nphi; j++){
+        const REAL dphix = globaldata.fDPhiX0(0,j);
+        const REAL dphiy = globaldata.fDPhiX0(1,j);
+        const REAL phi   = globaldata.fPhi(j);
 
-        matB(0,2*j  ) = globaldata.fDPhiX0(0,j);
-        matB(1,2*j+1) = globaldata.fDPhiX0(1,j);
-        matB(2,2*j  ) = globaldata.fDPhiX0(1,j);
-        matB(2,2*j+1) = globaldata.fDPhiX0(0,j);
+        matBTot(0,2*j  ) = dphix;
+        matBTot(1,2*j+1) = dphiy;
+        matBTot(2,2*j  ) = dphiy;
+        matBTot(2,2*j+1) = dphix;
 
-        matBEnr(0,2*j  ) = globaldata.fDPhiX0(0,j)*uXInterp + globaldata.fPhi(j)*dUxdx;
-        matBEnr(1,2*j+1) = globaldata.fDPhiX0(1,j)*uYInterp + globaldata.fPhi(j)*dUydy;
-        matBEnr(2,2*j  ) = globaldata.fDPhiX0(1,j)*uXInterp + globaldata.fPhi(j)*dUxdy;
-        matBEnr(2,2*j+1) = globaldata.fDPhiX0(0,j)*uYInterp + globaldata.fPhi(j)*dUydx;
+        matBTot(0,off+2*j  ) = dphix*uXInterp + phi*dUxdx;
+        matBTot(1,off+2*j+1) = dphiy*uYInterp + phi*dUydy;
+        matBTot(2,off+2*j  ) = dphiy*uXInterp + phi*dUxdy;
+        matBTot(2,off+2*j+1) = dphix*uYInterp + phi*dUydx;
     }
 
-    //std::cout << "Mat B =\n"<< matB << std::endl;
-    //std::cout << "Mat BEnr =\n"<< matBEnr << std::endl;
+    const Matrix3R D = fConstitutiveMatrix;
+    StrainMatrix2D DBWJ = (D * matBTot) * WJ;
+    Stiffness.topLeftCorner(ndof, ndof).noalias() += matBTot.transpose() * DBWJ;
 
-    matBTot << matB, matBEnr;
-
-    //std::cout << "Mat BTot =\n"<< matBTot.transpose() << std::endl;
-
-    Stiffness += matBTot.transpose() * fConstitutiveMatrix * matBTot * WJ;
-    
     globaldata.fJacA1 += WJ;
 
     //std::cout << "Stiffness =\n"<< Stiffness << std::endl;

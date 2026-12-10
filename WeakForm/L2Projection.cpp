@@ -102,7 +102,7 @@ void L2Projection::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
     //        BCVal2[i] -= forcingF[i] + forcingFT[i]; // Add time derivative contribution
     //    }
     //}
-    auto result2 = forcingF;
+    const VecDouble &result2 = forcingF;
 
     switch (BCType)
     {

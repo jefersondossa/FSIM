@@ -16,18 +16,18 @@ void TransientPoisson::ComputeStiffness(int &index, IntPointData &data, MatrixDo
     //Mass matrix
     int nphi = data.fPhi.size();
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
-    MatrixDouble Mass(nphi,nphi);
-    Mass.setZero();
-    for (size_t i = 0; i < nphi; i++){
-        for (size_t j = 0; j < nphi; j++){
-            Mass(i,j) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity;
-        }
-    }
 
     switch (fIntegScheme)
     {
     case ENewmark:
-        Stiffness += (1./(fBeta*fTimeStep*fTimeStep)) * Mass;    
+        {
+            const REAL coef = (1./(fBeta*fTimeStep*fTimeStep));
+            for (int i = 0; i < nphi; i++){
+                for (int j = 0; j < nphi; j++){
+                    Stiffness(i,j) += coef * (data.fPhi[i] * data.fPhi[j] *  WJ * fDensity);
+                }
+            }
+        }
         // Stiffness += (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep)) * Mass;    
         break;
     
@@ -41,10 +41,10 @@ void TransientPoisson::ComputeResidual(int &index, IntPointData &data, VecDouble
 
     Poisson::ComputeResidual(index,data,Rhs);
 
-    auto vel = data.fDSolDt;
-    auto acel = data.fDSolDDt;
-    auto disp = data.fSol;
-    auto dispPrev = data.fSolPrev;
+    const VecDouble &vel = data.fDSolDt;
+    const VecDouble &acel = data.fDSolDDt;
+    const VecDouble &disp = data.fSol;
+    const VecDouble &dispPrev = data.fSolPrev;
     int nphi = data.fPhi.size();
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
 

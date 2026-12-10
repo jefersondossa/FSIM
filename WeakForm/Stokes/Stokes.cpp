@@ -21,7 +21,7 @@ void Stokes::GetStabilizationParameter(int &index, IntPointData &data) {
     REAL r[DIM] = {};
     REAL s[DIM] = {};
     REAL hUGN_ = 0.;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     tSUPG_ = 0.;  
 
     REAL u__[DIM] = {};
@@ -127,7 +127,7 @@ void Stokes::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stif
     int nphi = data.fPhi.size();
 
     int DIM = fDimension;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
     GetStabilizationParameter(index, data);
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
@@ -174,7 +174,7 @@ void Stokes::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
     if (force) force(x_,forcingF);
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
 
     REAL divrU = 0.;
     for (int l=DIM; l--; ) divrU += data.fDSolDx(l,l);

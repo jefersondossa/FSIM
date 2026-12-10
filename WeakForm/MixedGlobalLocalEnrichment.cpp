@@ -44,16 +44,14 @@ void MixedGlobalLocalEnrichment::ComputeStiffness(int &index, IntPointData &loca
     if (globaldata[0]->fA0.rows() != 2) return;
 
     REAL WJ = localdata.fWeight * localdata.fJacA0;
-    int nphiU = globaldata[0]->fPhi.size();
-    int nphiP = globaldata[1]->fPhi.size();
-
-    MatrixDouble matB(3,2*nphiU);
-    MatrixDouble matBEnr(3,2*nphiU);
-    MatrixDouble matBTot(3, (matB.cols()+matBEnr.cols()));
-
-    matB.setZero();
-    matBEnr.setZero();
-    matBTot.setZero();
+    const int nphiU = globaldata[0]->fPhi.size();
+    const int nphiP = globaldata[1]->fPhi.size();
+    const int ndofu = 2*nphiU*2;   // 2 standard + 2 enriched DOFs per shape function
+    const int ndofp = nphiP;
+    if (ndofu > kMaxStrainCols){
+        std::cout << "MixedGlobalLocalEnrichment::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
 
     REAL uXInterp = localdata.fSol[0];
     REAL uYInterp = localdata.fSol[1];
@@ -62,53 +60,41 @@ void MixedGlobalLocalEnrichment::ComputeStiffness(int &index, IntPointData &loca
     REAL dUxdy = localdata.fDSolDx(0,1);
     REAL dUydx = localdata.fDSolDx(1,0);
 
+    // B = [B_standard, B_enriched] (3 x 4nphiU)
+    StrainMatrix2D matBTot(3, ndofu);
+    matBTot.setZero();
+    const int off = 2*nphiU;
     for (int j = 0; j < nphiU; j++){
+        const REAL dphix = globaldata[0]->fDPhiX0(0,j);
+        const REAL dphiy = globaldata[0]->fDPhiX0(1,j);
+        const REAL phi   = globaldata[0]->fPhi(j);
 
-        matB(0,2*j  ) = globaldata[0]->fDPhiX0(0,j);
-        matB(1,2*j+1) = globaldata[0]->fDPhiX0(1,j);
-        matB(2,2*j  ) = globaldata[0]->fDPhiX0(1,j);
-        matB(2,2*j+1) = globaldata[0]->fDPhiX0(0,j);
+        matBTot(0,2*j  ) = dphix;
+        matBTot(1,2*j+1) = dphiy;
+        matBTot(2,2*j  ) = dphiy;
+        matBTot(2,2*j+1) = dphix;
 
-        matBEnr(0,2*j  ) = globaldata[0]->fDPhiX0(0,j)*uXInterp + globaldata[0]->fPhi(j)*dUxdx;
-        matBEnr(1,2*j+1) = globaldata[0]->fDPhiX0(1,j)*uYInterp + globaldata[0]->fPhi(j)*dUydy;
-        matBEnr(2,2*j  ) = globaldata[0]->fDPhiX0(1,j)*uXInterp + globaldata[0]->fPhi(j)*dUxdy;
-        matBEnr(2,2*j+1) = globaldata[0]->fDPhiX0(0,j)*uYInterp + globaldata[0]->fPhi(j)*dUydx;
+        matBTot(0,off+2*j  ) = dphix*uXInterp + phi*dUxdx;
+        matBTot(1,off+2*j+1) = dphiy*uYInterp + phi*dUydy;
+        matBTot(2,off+2*j  ) = dphiy*uXInterp + phi*dUxdy;
+        matBTot(2,off+2*j+1) = dphix*uYInterp + phi*dUydx;
     }
 
-    
-    //std::cout << "Mat BEnr =\n"<< matBEnr << std::endl;
+    const Matrix3R D = fConstitutiveMatrix;
+    const VecDouble &phiP = globaldata[1]->fPhi;
 
-    matBTot << matB, matBEnr;
-    // std::cout << "Mat B =\n"<< matBTot << std::endl;
-    // std::cout << "Constitutive Matrix =\n"<< fConstitutiveMatrix << std::endl;
+    // A = B^T D B WJ
+    StrainMatrix2D DBWJ = (D * matBTot) * WJ;
+    Stiffness.topLeftCorner(ndofu, ndofu).noalias() += matBTot.transpose() * DBWJ;
 
-    VecDouble m(3);
-    m.setZero();
-    m(0) = m(1) = 1.;
-    MatrixDouble A = matBTot.transpose() * fConstitutiveMatrix * matBTot * WJ;
-    MatrixDouble C = matBTot.transpose() * m * globaldata[1]->fPhi.transpose() * WJ;
-    MatrixDouble  V = -globaldata[1]->fPhi * globaldata[1]->fPhi.transpose() * WJ / fBulkModulus;
-    //std::cout << "Mat BTot =\n"<< matBTot.transpose() << std::endl;
-    // PrintMathematica(C, "MatC");
+    // C = B^T m phiP^T WJ (m = (1,1,0)) and its transpose
+    StrainRow2D divB = (matBTot.row(0) + matBTot.row(1)) * WJ;
+    Stiffness.block(0, ndofu, ndofu, ndofp).noalias() += divB.transpose() * phiP.transpose();
+    Stiffness.block(ndofu, 0, ndofp, ndofu).noalias() += phiP * divB;
 
-    int ndofu = 2*nphiU*2;
-    int ndofp = nphiP;
-    for (int i = 0; i< ndofu; i++ ){
-        for (int j =0; j < ndofu; j++ ){
-            Stiffness(i,j) += A(i,j);
-        }
-        for (int j = 0; j < ndofp; j++)
-        {
-            Stiffness(i,ndofu+j) += C(i,j);
-            Stiffness(ndofu+j,i) += C(i,j);
-        }
-    }
-    for (int i = 0; i < ndofp; i++){
-        for (int j = 0; j < ndofp; j++){
-            Stiffness(ndofu+i,ndofu+j) += V(i,j);
-        }
-    }
-    
+    // V = -phiP phiP^T WJ / K
+    Stiffness.block(ndofu, ndofu, ndofp, ndofp).noalias() -= (WJ / fBulkModulus) * (phiP * phiP.transpose());
+
     globaldata[0]->fJacA1 += WJ;
     // Stiffness += matBTot.transpose() * fConstitutiveMatrix * matBTot * WJ;
 

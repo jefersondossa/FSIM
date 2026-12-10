@@ -31,20 +31,20 @@ void CouplingGlobal::ComputeStiffness(int &index, IntPointData &data, std::vecto
 
     REAL WJ = data.fWeight * data.fJacA0;
     
-    VecDouble XsiGlobal(DIM);
-    for (int k = 0; k < DIM; k++) XsiGlobal[k] = fGlobalXsi(index,k);
     //Computes the coarse mesh shape functions
     auto *elglobal = fGlobalMesh->ElementVec()[fGlobalIndex];
     auto &dataglobal = elglobal->IntegrationData();
-    dataglobal.fAdimCoord = XsiGlobal;
+    // Global parametric coordinates written straight into the coarse element data
+    dataglobal.fAdimCoord.resize(DIM);
+    for (int k = 0; k < DIM; k++) dataglobal.fAdimCoord[k] = fGlobalXsi(index,k);
     // VecDouble phiGlobal(nphi);
     // tshape::Shape(XsiGlobal,phiGlobal);
     //Computes coarse mesh derivatives
     elglobal->Reference()->ComputeJacobian(dataglobal);
     elglobal->ComputeSpatialDerivatives();
 
-    auto dphi_dx = data.fDPhiX0;
-    auto dphi_dxGlobal = dataglobal.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dxGlobal = dataglobal.fDPhiX0;
     int nstate = NState();
     // if (this->Mesh()->getProblemParameters().ProbType() == ProblemType::EPoisson){
     
@@ -116,10 +116,9 @@ void CouplingGlobal::ComputeResidual(int &index, IntPointData &data, std::vector
     elglobal->interpolateSolDerivatives(du_dx);
 
     
-    auto dphi_dxGlobal = dataglobal.fDPhiX0;
-
+    const MatrixDouble &dphi_dxGlobal = dataglobal.fDPhiX0;
     REAL WJ = data.fWeight * data.fJacA0;
-    auto dphi_dx = data.fDPhiX0;
+    const MatrixDouble &dphi_dx = data.fDPhiX0;
 
     // if (this->Mesh()->getProblemParameters().ProbType() == ProblemType::EPoisson){
         for (int i = 0; i < nphi; i++){

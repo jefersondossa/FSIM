@@ -27,7 +27,16 @@ private:
     std::map<int,int> *globalElementCorrespondence;
     std::map<int, MatrixDouble> *globalNodeCorrespondence;
     std::map<int, int> *connectEnrichment;
-    
+
+    // Local DOF map of the enrichment (see BuildEnrichmentDofMap): row/column a
+    // of the final element matrix is row/column fKeptDofs[a] of the matrix
+    // computed by the weak form (-1: zero row/column). Built once, on the first
+    // ComputeElContribution, and rebuilt if the connectivity or the enrichment
+    // data change.
+    std::vector<int> fKeptDofs;
+    bool fDofMapReady = false;
+    bool fDofMapIdentity = false;   // nothing to reorder (e.g. boundary elements)
+
 public:
     ElementEnriched() : Element(){
     };
@@ -46,6 +55,7 @@ public:
 
     void SetEnrichmentData(std::map<int, int> *connectEnrichment_){
         connectEnrichment = connectEnrichment_;
+        fDofMapReady = false;
     };
 
     void ComputeElContribution(VecDouble &Rhs) override{
@@ -213,21 +223,30 @@ public:
         for (size_t i = 0; i < connect.size(); i++){
             fConnect[i] = mixedMesh->MeshVector()[mesh]->ConnectVec()[connect[i]];
         }
+        fDofMapReady = false;
     };
 
     void setConnectivity(VecInt connect) override{
         for (int iconnect = 0; iconnect < connect.size(); iconnect++){
             fConnect[iconnect] = fMesh->ConnectVec()[connect[iconnect]];
         } 
+        fDofMapReady = false;
     }
 
-    void setConnectivity(std::vector<Connect *> connect)override{fConnect = connect;};
+    void setConnectivity(std::vector<Connect *> connect)override{fConnect = connect; fDofMapReady = false;};
 
 
     void AccountForEnrichment(MatrixDouble &Stiffness, VecDouble &Rhs);
     void AccountForEnrichmentMixed(MatrixDouble &Stiffness, VecDouble &Rhs);
 
 private:
+    // Builds fKeptDofs for the standard (BuildEnrichmentDofMap) or mixed
+    // (BuildEnrichmentDofMapMixed) enrichment. Return false on inconsistent data.
+    bool BuildEnrichmentDofMap(int nOldDofs);
+    bool BuildEnrichmentDofMapMixed(int nOldDofs);
+    // Stiffness <- Stiffness(fKeptDofs, fKeptDofs), Rhs <- Rhs(fKeptDofs)
+    void ApplyEnrichmentDofMap(MatrixDouble &Stiffness, VecDouble &Rhs) const;
+
     // Helpers of ComputeError (see ElementEnriched.cpp)
     MatrixDouble GatherEnrichedDOFs(Element *globalDisp, int nstate);
     static void SyncMixedSubElements(ElementMixed *mixed, IntPointData &data);

@@ -48,45 +48,40 @@ void MixedElasticity::ComputeStiffness(int &index, std::vector<IntPointData *> &
 
 
     REAL WJ = data[0]->fWeight * data[0]->fJacA0;
-    int nphiU = data[0]->fPhi.size();
-    int nphiP = data[1]->fPhi.size();
-    MatrixDouble matB(3,2*nphiU);
-    matB.setZero();
+    const int nphiU = data[0]->fPhi.size();
+    const int nphiP = data[1]->fPhi.size();
+    const int ndofU = fDimension*nphiU;
+    if (ndofU > kMaxStrainCols){
+        std::cout << "MixedElasticity::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
 
+    // B (3 x 2nphiU) on the stack
+    StrainMatrix2D matB(3, ndofU);
+    matB.setZero();
     for (int j = 0; j < nphiU; j++){
         matB(0,2*j  ) = data[0]->fDPhiX0(0,j);
         matB(1,2*j+1) = data[0]->fDPhiX0(1,j);
         matB(2,2*j  ) = data[0]->fDPhiX0(1,j);
         matB(2,2*j+1) = data[0]->fDPhiX0(0,j);
     }
-    
-    MatrixDouble A(nphiU*fDimension,nphiU*fDimension);
-    MatrixDouble C(nphiU*fDimension,nphiP);
-    MatrixDouble V(nphiP,nphiP);
 
-    VecDouble m(3);
-    m.setZero();
-    m(0) = m(1) = 1.;
-    
-    A = matB.transpose() * fConstitutiveMatrix * matB * WJ;
-    C = matB.transpose() * m * data[1]->fPhi.transpose() * WJ;
-    V = -data[1]->fPhi * data[1]->fPhi.transpose() * WJ / fBulkModulus;
+    const Matrix3R D = fConstitutiveMatrix;
+    const VecDouble &phiP = data[1]->fPhi;
 
-    for (int i = 0; i< fDimension*nphiU; i++ ){
-        for (int j =0; j < fDimension*nphiU; j++ ){
-            Stiffness(i,j) += A(i,j);
-        }
-        for (int j = 0; j < nphiP; j++)
-        {
-            Stiffness(i,fDimension*nphiU+j) += C(i,j);
-            Stiffness(fDimension*nphiU+j,i) += C(i,j);
-        }
-    }
-    for (int i = 0; i < nphiP; i++){
-        for (int j = 0; j < nphiP; j++){
-            Stiffness(fDimension*nphiU+i,fDimension*nphiU+j) += V(i,j);
-        }
-    }
+    // A = B^T D B WJ
+    StrainMatrix2D DBWJ = (D * matB) * WJ;
+    Stiffness.topLeftCorner(ndofU, ndofU).noalias() += matB.transpose() * DBWJ;
+
+    // C = B^T m phiP^T WJ, with m = (1,1,0): B^T m = row0 + row1 of B (div of the
+    // shape functions). C goes to the upper-right block and its transpose to the
+    // lower-left block.
+    StrainRow2D divB = (matB.row(0) + matB.row(1)) * WJ;
+    Stiffness.block(0, ndofU, ndofU, nphiP).noalias() += divB.transpose() * phiP.transpose();
+    Stiffness.block(ndofU, 0, nphiP, ndofU).noalias() += phiP * divB;
+
+    // V = -phiP phiP^T WJ / K
+    Stiffness.block(ndofU, ndofU, nphiP, nphiP).noalias() -= (WJ / fBulkModulus) * (phiP * phiP.transpose());
 
     // std::cout << "Stiffness =\n"<< Stiffness << std::endl;
 }

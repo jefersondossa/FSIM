@@ -15,11 +15,13 @@ VonMises::VonMises(WeakForm *elast) : PlasticityModel(elast){
 
 void VonMises::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness, Tensor3D &Stress){
     
-    MatrixDouble fTangentTensor(6,6);
+    // 6x6 Voigt tangent tensor on the stack
+    Matrix6R fTangentTensor;
 
     fTangentTensor.setZero();
     
-    MatrixDouble NxN = fFlowVector.TensorProduct(fFlowVector);
+    // NxN = fFlowVector (x) fFlowVector is only used by the (commented) elastoplastic
+    // operators below, so it is not computed here.
     
     REAL Afactor = 2. * fShearModulus *(1.-3.*fShearModulus*data.fPlasticMultiplier[index]/fVonMisesStress);
     REAL Bfactor = 6. * fShearModulus * fShearModulus * (data.fPlasticMultiplier[index]/fVonMisesStress - 1./(3.*fShearModulus+fHardening));
@@ -46,11 +48,8 @@ void VonMises::ComputeTangentStiffness(int &index, IntPointData &data, MatrixDou
 
     if (!fPlaneStress){
     if (fElasticModel->Dimension() == 2){
-        VecInt order(3);
-        order[0] = XX;
-        order[1] = YY;
-        order[2] = XY;
-        MatrixDouble fTangent2D(3,3);
+        const int order[3] = {XX, YY, XY};
+        Matrix3R fTangent2D;
         for (int i = 0; i < 3; i++){
             for (int j = 0; j < 3; j++){
                 fTangent2D(i,j) = fTangentTensor(order[i],order[j]);
@@ -80,13 +79,15 @@ REAL VonMises::YieldFunction(int &index, IntPointData &data, Tensor3D &Stress){
     REAL YF = 0.;
     if (fPlaneStress){
         //Box 9.3
-        VecDouble Sigma(3);
+        Vector3R Sigma;
         Sigma[0] = Stress.fData[0];
         Sigma[1] = Stress.fData[1];
         Sigma[2] = Stress.fData[3];
         REAL sigmay;
         fUniaxialYield(data.fEffectivePlasticStrain[index],sigmay,fHardening);
-        YF = 0.5 * Sigma.transpose()*fMatP*Sigma-sigmay*sigmay/3.; 
+        // fMatP is always 3x3 when fPlaneStress (set in the constructor)
+        const Matrix3R matP = fMatP;
+        YF = 0.5 * Sigma.dot(matP*Sigma)-sigmay*sigmay/3.; 
     } else {
         //Eq (7.74)
         REAL sigmay;
@@ -157,7 +158,7 @@ REAL VonMises::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stres
                     REAL A12=0.5*(ASTAR1-ASTAR2);
                     REAL A21 = A12;
                     REAL A33 = ASTAR2;
-                    VecDouble StressUp(3);
+                    Vector3R StressUp;
                     StressUp[0] = A11*Stress.fXX()+A12*Stress.fYY();
                     StressUp[1] = A21*Stress.fXX()+A22*Stress.fYY();
                     StressUp[2] = A33*Stress.fXY();
@@ -169,7 +170,7 @@ REAL VonMises::PlasticMultiplier(int &index, IntPointData &data, Tensor3D &Stres
                     REAL P=(StressUp[0]+StressUp[1])/3.;
                     REAL EEV=P/fBulkModulus;
                     REAL EEVD3=EEV/3.;
-                    VecDouble ElasticStrainUp(4);
+                    Eigen::Matrix<REAL,4,1> ElasticStrainUp;
                     ElasticStrainUp[0] = FACTG*(2.*StressUp[0]/3.-StressUp[1]/3.)+EEVD3;
                     ElasticStrainUp[1] = FACTG*(2.*StressUp[1]/3.-StressUp[0]/3.)+EEVD3;
                     ElasticStrainUp[2] = FACTG*StressUp[2]*2.;

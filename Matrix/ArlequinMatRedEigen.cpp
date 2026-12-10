@@ -40,7 +40,43 @@ ArlequinMatRedEigen::~ArlequinMatRedEigen()
     fG.resize(0,0);
 }
 
+namespace {
+// Adds the triplets to the block and releases the buffer
+void FlushBlock(SparseMat &block, std::vector<Eigen::Triplet<REAL>> &triplets){
+    if (triplets.empty()) return;
+    if (block.nonZeros() == 0){
+        block.setFromTriplets(triplets.begin(), triplets.end());
+    } else {
+        SparseMat increment(block.rows(), block.cols());
+        increment.setFromTriplets(triplets.begin(), triplets.end());
+        block += increment;
+    }
+    block.makeCompressed();
+    std::vector<Eigen::Triplet<REAL>>().swap(triplets);
+}
+} // namespace
+
+void ArlequinMatRedEigen::FlushTriplets(){
+    FlushBlock(fK0, fTK0);
+    FlushBlock(fK1, fTK1);
+    FlushBlock(fL0, fTL0);
+    FlushBlock(fL1, fTL1);
+    FlushBlock(fL0T, fTL0T);
+    FlushBlock(fL1T, fTL1T);
+    FlushBlock(fE, fTE);
+}
+
+void ArlequinMatRedEigen::MatVecAssemble(){
+    FlushTriplets();
+}
+
+void ArlequinMatRedEigen::MatAssemble(){
+    FlushTriplets();
+}
+
 void ArlequinMatRedEigen::ZeroMatrix(){
+    fTK0.clear(); fTK1.clear(); fTL0.clear(); fTL1.clear();
+    fTL0T.clear(); fTL1T.clear(); fTE.clear();
     fK0.setZero();
     fK1.setZero();
     fL0.setZero();
@@ -64,31 +100,32 @@ void ArlequinMatRedEigen::ZeroRhs(){
 
 void ArlequinMatRedEigen::AddValueMatrix(int &row, int &col, REAL &val) {
     if (row < fDim0 && col < fDim0){// Belongs to K0
-        fK0.coeffRef(row, col) += val;
+        fTK0.emplace_back(row, col, val);
         return;
     } else if (row < fDim0 && col > fDim0+fDim1-1){ // Belongs to L0
-        fL0.coeffRef(row, col-fDim0-fDim1) += val;
+        fTL0.emplace_back(row, col-fDim0-fDim1, val);
         return;
     } else if (col < fDim0 && row > fDim0+fDim1-1){// Belongs to L0T
-        fL0T.coeffRef(row-fDim0-fDim1,col) += val;
+        fTL0T.emplace_back(row-fDim0-fDim1,col, val);
         return;
     } else if (row > fDim0-1 && row < fDim0+fDim1 && col > fDim0-1 && col < fDim0+fDim1){ // Belongs to K1
-        fK1.coeffRef(row-fDim0, col-fDim0) += val;
+        fTK1.emplace_back(row-fDim0, col-fDim0, val);
         return;
     } else if (row > fDim0-1 && row < fDim0+fDim1 && col > fDim0+fDim1-1){ // Belongs to L1
-        fL1.coeffRef(row-fDim0, col-fDim0-fDim1) += val;
+        fTL1.emplace_back(row-fDim0, col-fDim0-fDim1, val);
         return;
     } else if (col > fDim0-1 && col < fDim0+fDim1 && row > fDim0+fDim1-1){ // Belongs to L1T
-        fL1T.coeffRef(row-fDim0-fDim1,col-fDim0) += val;
+        fTL1T.emplace_back(row-fDim0-fDim1,col-fDim0, val);
         return;
     } else if (row > fDim0+fDim1-1 && col > fDim0+fDim1-1){ // Belongs to E
-        fE.coeffRef(row-fDim0-fDim1, col-fDim0-fDim1) += val;
+        fTE.emplace_back(row-fDim0-fDim1, col-fDim0-fDim1, val);
         return;
     } else {
         PanicButton();
     }
 };
 void ArlequinMatRedEigen::PutValueMatrix(int &row, int &col, REAL &val) {
+    FlushTriplets();
     if (row < fDim0 && col < fDim0){// Belongs to K0
         fK0.coeffRef(row, col) = val;
         return;
@@ -109,6 +146,7 @@ void ArlequinMatRedEigen::PutValueMatrix(int &row, int &col, REAL &val) {
     }
 };
 REAL ArlequinMatRedEigen::GetValueMatrix(int &row, int &col) {
+    FlushTriplets();
     if (row < fDim0 && col < fDim0){// Belongs to K0
         return fK0.coeffRef(row, col);
     } else if (row < fDim0 && col > fDim0+fDim1){ // Belongs to L0
@@ -209,6 +247,7 @@ REAL ArlequinMatRedEigen::SolutionNorm(){
 }
 
 void ArlequinMatRedEigen::PrintMatrix(){
+    FlushTriplets();
     // std::cout << "Global Matrix = \n"<< fMatrix << std::endl;
     std::cout << "K0 = {\n";
     for (int i = 0; i < fK0.rows(); i++){

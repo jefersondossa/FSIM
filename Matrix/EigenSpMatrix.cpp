@@ -3,8 +3,9 @@
 
 EigenSpMatrix::EigenSpMatrix(int rows, int cols) : MatrixType(rows,cols){
     
+    // No reserve: the structure is created at once by setFromTriplets in
+    // FlushTriplets (reserving 128 entries per column used ~1.5 kB per DOF).
     fMatrix.resize(rows, cols);
-    fMatrix.reserve(VectorXi::Constant(cols, 128));
     fRhs.resize(rows, 1);
     fSolution.resize(rows, 1);
     fRhs.setZero();
@@ -19,7 +20,38 @@ EigenSpMatrix::~EigenSpMatrix()
 }
 
 void EigenSpMatrix::ZeroMatrix(){
+    fTriplets.clear();
     fMatrix.setZero();
+}
+
+void EigenSpMatrix::ReserveMatrixEntries(std::size_t nEntries){
+    fTriplets.reserve(fTriplets.size() + nEntries);
+}
+
+void EigenSpMatrix::FlushTriplets(){
+    if (fTriplets.empty()) return;
+
+    if (fMatrix.nonZeros() == 0){
+        // Usual case: first assembly, or assembly after ZeroMatrix()
+        fMatrix.setFromTriplets(fTriplets.begin(), fTriplets.end());
+    } else {
+        // Contributions added to a matrix that already has values
+        SparseMat increment(fMatrix.rows(), fMatrix.cols());
+        increment.setFromTriplets(fTriplets.begin(), fTriplets.end());
+        fMatrix += increment;
+    }
+    fMatrix.makeCompressed();
+
+    // Release the buffer: it can be much larger than the assembled matrix
+    std::vector<Eigen::Triplet<REAL>>().swap(fTriplets);
+}
+
+void EigenSpMatrix::MatVecAssemble(){
+    FlushTriplets();
+}
+
+void EigenSpMatrix::MatAssemble(){
+    FlushTriplets();
 }
 
 void EigenSpMatrix::ZeroSolution(){
@@ -31,13 +63,15 @@ void EigenSpMatrix::ZeroRhs(){
 }
 
 void EigenSpMatrix::AddValueMatrix(int &row, int &col, REAL &val) {
-    fMatrix.coeffRef(row, col) += val;
+    fTriplets.emplace_back(row, col, val);
 };
 void EigenSpMatrix::PutValueMatrix(int &row, int &col, REAL &val) {
+    FlushTriplets();
     fMatrix.coeffRef(row, col) = val;
 };
 REAL EigenSpMatrix::GetValueMatrix(int &row, int &col) {
-    return fMatrix.coeffRef(row, col);
+    FlushTriplets();
+    return fMatrix.coeff(row, col);
 };
 
 void EigenSpMatrix::AddValueRhs(int &row, REAL &val) {
@@ -65,6 +99,7 @@ REAL EigenSpMatrix::SolutionNorm(){
 }
 
 void EigenSpMatrix::PrintMatrix(){
+    FlushTriplets();
     // std::cout << "Global Matrix = \n"<< fMatrix << std::endl;
     std::cout << "GlobalMatrix = {\n";
     for (int i = 0; i < fMatrix.rows(); i++){

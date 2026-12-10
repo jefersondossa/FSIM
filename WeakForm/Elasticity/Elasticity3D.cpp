@@ -35,7 +35,12 @@ void Elasticity3D::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     int nphi = data.fPhi.size();
-    MatrixDouble matB(6,3*nphi);
+    const int ndof = 3*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "Elasticity3D::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
+    StrainMatrix3D matB(6,ndof);
     matB.setZero();
 
     for (int j = 0; j < nphi; j++){
@@ -50,7 +55,12 @@ void Elasticity3D::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
         matB(4,3*j+2) = data.fDPhiX0(0,j);
     }
     
-    Stiffness += matB.transpose() * fConstitutiveMatrix * matB * WJ;
+    // fConstitutiveMatrix is 6x6 (constructor / plasticity models assign 6x6 tangents in 3D)
+    const Matrix6R D = fConstitutiveMatrix;
+    StrainMatrix3D DBWJ = (D * matB) * WJ;
+
+    // K += B^T (D B WJ), written straight into the element matrix
+    Stiffness.topLeftCorner(ndof, ndof).noalias() += matB.transpose() * DBWJ;
 
     // std::cout << "Stiffness =\n"<< Stiffness << std::endl;
 }
@@ -60,7 +70,12 @@ void Elasticity3D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
     int nphi = data.fPhi.size();
 
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
-    MatrixDouble matB(6,3*nphi);
+    const int ndof = 3*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "Elasticity3D::ComputeResidual: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
+    StrainMatrix3D matB(6,ndof);
     matB.setZero();
 
     auto force = fForceFunction;
@@ -81,7 +96,7 @@ void Elasticity3D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
         matB(4,3*j+2) = data.fDPhiX0(0,j);
     }
     
-    VecDouble strain(6);
+    Vector6R strain;
     strain.setZero();
     strain[0] = data.fDSolDx(0,0);
     strain[1] = data.fDSolDx(1,1);
@@ -90,7 +105,9 @@ void Elasticity3D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
     strain[3] = data.fDSolDx(1,2)+data.fDSolDx(2,1);
     strain[4] = data.fDSolDx(0,2)+data.fDSolDx(2,0);
 
-    Rhs -= matB.transpose() * fConstitutiveMatrix * strain * WJ;
+    const Matrix6R D = fConstitutiveMatrix;
+    const Vector6R DStrainWJ = (D * strain) * WJ;
+    Rhs.head(ndof).noalias() -= matB.transpose() * DStrainWJ;
 
     for (int i = nphi; i--; ){
         REAL shapeFi = data.fPhi[i];
@@ -341,14 +358,15 @@ void Elasticity3D::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Stress
     if (var == 16){
-        VecDouble epsilon(6);
+        Vector6R epsilon;
         epsilon[0] = data.fDSolDx(0,0);
         epsilon[1] = data.fDSolDx(1,1);
         epsilon[2] = data.fDSolDx(2,2);
         epsilon[3] = data.fDSolDx(2,1)+data.fDSolDx(1,2);
         epsilon[4] = data.fDSolDx(0,2)+data.fDSolDx(2,0);
         epsilon[5] = data.fDSolDx(0,1)+data.fDSolDx(1,0);
-        auto sigma = fConstitutiveMatrix * epsilon;
+        const Matrix6R D = fConstitutiveMatrix;
+        const Vector6R sigma = D * epsilon;
         Sol[0] = sigma[0];
         Sol[1] = sigma[1];
         Sol[2] = sigma[2];

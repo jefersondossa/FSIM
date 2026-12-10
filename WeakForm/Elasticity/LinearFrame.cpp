@@ -22,7 +22,7 @@ void LinearFrame::ComputeStiffness(int &index, IntPointData &data, MatrixDouble 
     REAL Length = 2.*data.fJacA0;
     REAL cosa = data.fAxes0(0,0) / data.fJacA0;
     REAL sina = data.fAxes0(1,0) / data.fJacA0;
-    MatrixDouble rotation(6,6);
+    Matrix6R rotation;
     rotation.setZero();
 
     //Local Stiffness
@@ -60,7 +60,9 @@ void LinearFrame::ComputeStiffness(int &index, IntPointData &data, MatrixDouble 
     }
     // std::cout << "Stiffness before rotation: \n" << Stiffness << std::endl; 
     // std::cout << "Rotation matrix: \n" << rotation << std::endl;
-    Stiffness = rotation.transpose() * Stiffness * rotation;
+    // Stiffness is 6x6 here (required by the product below)
+    const Matrix6R Klocal = Stiffness;
+    Stiffness = rotation.transpose() * Klocal * rotation;
 }
 
 void LinearFrame::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
@@ -74,7 +76,7 @@ void LinearFrame::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs
     if (force) force(x_,forcingF);
 
     VecDouble phi,dphi,d2phi,d3phi;
-    VecDouble Rhsaux(6);
+    Vector6R Rhsaux;
     Rhsaux.setZero();
 
     HermiteFunction(data.fAdimCoord[0],phi,dphi,d2phi,d3phi);
@@ -89,7 +91,7 @@ void LinearFrame::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs
 
     REAL cosa = data.fAxes0(0,0) / data.fJacA0;
     REAL sina = data.fAxes0(1,0) / data.fJacA0;
-    MatrixDouble rotation(6,6);
+    Matrix6R rotation;
     rotation.setZero();
     //Rotation matrix
     for (int j = 0; j < 2; j++){

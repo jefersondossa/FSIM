@@ -25,9 +25,12 @@ void ElasticTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
     REAL K = fYoungModulus * fArea / elementLenght;
 
 
-    MatrixDouble rotation(fDimension*nphi,fDimension*nphi);
-    MatrixDouble matB(fDimension,fDimension*nphi);
-    rotation.setZero();
+    const int ndof = fDimension*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "ElasticTruss::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 3, kMaxStrainCols> matB(fDimension,ndof);
     matB.setZero();
     REAL cosa = data.fAxes0(0,0) / data.fJacA0;
     REAL sina = data.fAxes0(1,0) / data.fJacA0;
@@ -36,15 +39,20 @@ void ElasticTruss::ComputeStiffness(int &index, IntPointData &data, MatrixDouble
         // for (int i = 0; i < fDimension; i++){
             matB(0,fDimension*j) = data.fDPhiX0(0,j);
         // }
-        rotation(2*j  ,2*j  ) = cosa;
-        rotation(2*j+1,2*j  ) = sina;
-        rotation(2*j  ,2*j+1) = -sina;
-        rotation(2*j+1,2*j+1) = cosa;
+    }
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RB(ndof,fDimension);
+    RB.setZero();
+    for (int j = 0; j < nphi; j++){
+        for (int k = 0; k < fDimension; k++){
+            RB(2*j  ,k) = cosa*matB(k,2*j) - sina*matB(k,2*j+1);
+            RB(2*j+1,k) = sina*matB(k,2*j) + cosa*matB(k,2*j+1);
+        }
     }
     // std::cout << "matB =\n"<< matB << std::endl;
     // std::cout << "rotation =\n"<< rotation << std::endl;
     // std::cout << "K =\n"<< rotation * matB.transpose() * matB * rotation.transpose() << std::endl;
-    Stiffness += rotation * matB.transpose() * matB * rotation.transpose() * WJ * elementLenght * K;
+    const Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RBs = RB * (WJ * elementLenght * K);
+    Stiffness.topLeftCorner(ndof, ndof).noalias() += RB * RBs.transpose();
 
 }
 
@@ -61,9 +69,12 @@ void ElasticTruss::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
     REAL elementLenght = 2.*data.fJacA0;
     REAL K = fYoungModulus * fArea / elementLenght;
 
-    MatrixDouble rotation(fDimension*nphi,fDimension*nphi);
-    MatrixDouble matB(fDimension,fDimension*nphi);
-    rotation.setZero();
+    const int ndof = fDimension*nphi;
+    if (ndof > kMaxStrainCols){
+        std::cout << "ElasticTruss::ComputeResidual: increase kMaxStrainCols (DenseEigen.h)\n";
+        PanicButton();
+    }
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, 3, kMaxStrainCols> matB(fDimension,ndof);
     matB.setZero();
     REAL cosa = data.fAxes0(0,0) / data.fJacA0;
     REAL sina = data.fAxes0(1,0) / data.fJacA0;
@@ -72,18 +83,23 @@ void ElasticTruss::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
         // for (int i = 0; i < fDimension; i++){
             matB(0,fDimension*j) = data.fDPhiX0(0,j);
         // }
-        rotation(2*j  ,2*j  ) = cosa;
-        rotation(2*j+1,2*j  ) = sina;
-        rotation(2*j  ,2*j+1) = -sina;
-        rotation(2*j+1,2*j+1) = cosa;
+    }
+    Eigen::Matrix<REAL, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor, kMaxStrainCols, 3> RB(ndof,fDimension);
+    RB.setZero();
+    for (int j = 0; j < nphi; j++){
+        for (int k = 0; k < fDimension; k++){
+            RB(2*j  ,k) = cosa*matB(k,2*j) - sina*matB(k,2*j+1);
+            RB(2*j+1,k) = sina*matB(k,2*j) + cosa*matB(k,2*j+1);
+        }
     }
 
-    VecDouble sol(2);// = data.fSol;
+    Eigen::Matrix<REAL,2,1> sol;// = data.fSol;
     sol[0] = -data.fDSolDx(1,0)*sina;
     sol[1] = +data.fDSolDx(0,0)*cosa;
 
     // std::cout << "rotation =\n"<< rotation << std::endl;
-    Rhs += rotation * matB.transpose() * sol * WJ * elementLenght * K;
+    const Eigen::Matrix<REAL,2,1> solWJ = sol * (WJ * elementLenght * K);
+    Rhs.head(ndof).noalias() += RB * solWJ;
 
     for (int i = nphi; i--; ){
         REAL shapeFi = data.fPhi[i];
@@ -200,8 +216,8 @@ void ElasticTruss::Solution(IntPointData &data, int var, VecDouble &Sol) {
     REAL cosa = data.fAxes0(0,0) / data.fJacA0;
     REAL sina = data.fAxes0(1,0) / data.fJacA0;
 
-    VecDouble nodalSol(4);
-    auto connect = data.fElement->getConnectivity();
+    Eigen::Matrix<REAL,4,1> nodalSol;
+    auto &connect = data.fElement->getConnectivity();
     for (int i = 0; i < 2; i++){
         nodalSol[2*i  ] = connect[i]->GetSolution(0);
         nodalSol[2*i+1] = connect[i]->GetSolution(1);

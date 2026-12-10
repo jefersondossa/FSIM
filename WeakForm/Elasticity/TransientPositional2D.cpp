@@ -16,19 +16,20 @@ void TransientPositional2D::ComputeStiffness(int &index, IntPointData &data, Mat
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     
     REAL initLenght = 2.*data.fJacA0;
-    MatrixDouble Mass(2*nphi,2*nphi);
-    Mass.setZero();
-    for (size_t i = 0; i < nphi; i++){
-        for (size_t j = 0; j < nphi; j++){
-            Mass(2*i  ,2*j  ) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity;
-            Mass(2*i+1,2*j+1) += data.fPhi[i] * data.fPhi[j] *  WJ * fDensity;
-        }
-    }
 
     switch (fIntegScheme)
     {
     case ENewmark:
-        Stiffness += (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep)) * Mass;    
+        {
+            const REAL coef = (1./(fBeta*fTimeStep*fTimeStep) + fGamma*fDamping/(fBeta*fTimeStep));
+            for (int i = 0; i < nphi; i++){
+                for (int j = 0; j < nphi; j++){
+                    const REAL mij = data.fPhi[i] * data.fPhi[j] *  WJ * fDensity;
+                    Stiffness(2*i  ,2*j  ) += coef * mij;
+                    Stiffness(2*i+1,2*j+1) += coef * mij;
+                }
+            }
+        }
         break;
     
     default:
@@ -44,10 +45,10 @@ void TransientPositional2D::ComputeResidual(int &index, IntPointData &data, VecD
     int nphi = data.fPhi.size();
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     
-    auto vel = data.fDSolDt;
-    auto acel = data.fDSolDDt;
-    auto disp = data.fSol;
-    auto dispPrev = data.fSolPrev;
+    const VecDouble &vel = data.fDSolDt;
+    const VecDouble &acel = data.fDSolDDt;
+    const VecDouble &disp = data.fSol;
+    const VecDouble &dispPrev = data.fSolPrev;
 
     auto qs = dispPrev/(fBeta*fTimeStep*fTimeStep) + vel/(fBeta*fTimeStep) +
                     (1./(2.*fBeta) - 1.) * acel;

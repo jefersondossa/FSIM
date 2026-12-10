@@ -61,6 +61,12 @@ void ElementMixed::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecDoub
     for (int i = 0; i < nsub; i++){
         fSubElements[i]->IntegrationData().fElementIndex = this->fIndex;
     }
+
+    // Integration data of the sub-elements, as passed to the mixed weak form
+    std::vector<IntPointData *> data(nsub);
+    for (int i = 0; i < nsub; i++){
+        data[i] = &fSubElements[i]->IntegrationData();
+    }
     
     //The integration is always performed with basis in the first sub element.
     for(int it = 0; it < fSubElements[0]->getNumberOfIntegrationPoints(); it++){
@@ -105,10 +111,6 @@ void ElementMixed::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecDoub
             }
             
         } else {
-            std::vector<IntPointData *> data(nsub);
-            for (int i = 0; i < nsub; i++){
-                data[i] = &fSubElements[i]->IntegrationData();
-            }
             this->fWeakForm->ComputeStiffness(index, data, jacobianNRMatrix);
             this->fWeakForm->ComputeResidual(index, data, rhsVector); 
         }
@@ -180,6 +182,12 @@ void ElementMixed::ComputeError(VecDouble &errors){
     int index = 0;
     int nsub = fSubElements.size();
 
+    // Integration data of the sub-elements, as passed to the mixed weak form
+    std::vector<IntPointData *> data(fSubElements.size());
+    for (int i = 0; i < fSubElements.size(); i++){
+        data[i] = &fSubElements[i]->IntegrationData();
+    }
+
     for(int it = 0; it < fSubElements[0]->getNumberOfIntegrationPoints(); it++){
 
         //Defines the integration points adimentional coordinates
@@ -214,10 +222,6 @@ void ElementMixed::ComputeError(VecDouble &errors){
         }
         
         //Computes the element error
-        std::vector<IntPointData *> data(fSubElements.size());
-        for (int i = 0; i < fSubElements.size(); i++){
-            data[i] = &fSubElements[i]->IntegrationData();
-        }
         this->fWeakForm->ComputeError(data, errors); 
 
         index++;        

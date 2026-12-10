@@ -76,7 +76,7 @@ void ElementT<compshape>::ComputeSpatialDerivatives() {
     // shapeQuad.ShapeHessian(xsi,ddphi);
 
     //Shape functions spatial first derivatives
-    fIntegData.fDPhiX0 = fIntegData.fA0Inv.transpose() * fIntegData.fDPhi;
+    fIntegData.fDPhiX0.noalias() = fIntegData.fA0Inv.transpose() * fIntegData.fDPhi;
 
     return;
 };
@@ -93,7 +93,7 @@ void ElementT<compshape>::ComputeCurrentSpatialDerivatives() {
     fIntegData.fDPhiX1.setZero();
 
     //Shape functions spatial first derivatives
-    fIntegData.fDPhiX1 = fIntegData.fA1.inverse().transpose() * DphiComp;
+    fIntegData.fDPhiX1.noalias() = fIntegData.fA1.inverse().transpose() * DphiComp;
 
     return;
 };

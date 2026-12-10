@@ -34,6 +34,8 @@ public:
     virtual void ZeroRhs() = 0;
     virtual void ZeroSolution() = 0;
 
+    virtual void ReserveMatrixEntries(std::size_t nEntries){};
+
     virtual void MatVecAssemble(){};
     virtual void MatAssemble(){};
     virtual void VecAssemble(){};
