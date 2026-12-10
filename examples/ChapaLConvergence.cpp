@@ -135,8 +135,8 @@ namespace ChapaL {
 //------------------------------------------------------------------------------
 struct Config {
     std::vector<std::string> forms = {"elast", "mixed"};
-    std::vector<int> eG = {2, 4, 8};
-    std::vector<int> eL = {8, 16, 32};
+    std::vector<int> eG = {8};
+    std::vector<int> eL = {8, 16, 32, 64};
     int order = 2;
     REAL young = 1.;
     REAL nu = 0.3;
@@ -470,7 +470,7 @@ RunResult RunCase(const std::string &form, int eG, int eL, const Config &cfg){
             if (mixed) MEFGGlobalLocalTools::CreateMixedEnrichedModel(cmeshG, cmeshL, elCorr, nodeCorr, enrichedConnects, noNeumannOverlap, glMixed);
             else       MEFGGlobalLocalTools::CreateEnrichedModel(cmeshG, cmeshL, elCorr, nodeCorr, enrichedConnects, noNeumannOverlap, glElast);
         }
-        result.enriched.push_back(SolveAndEvaluate(cmeshG, SolverType::ELU, "enriched", form, cfg,
+        result.enriched.push_back(SolveAndEvaluate(cmeshG, SolverType::ELDLt, "enriched", form, cfg,
                                         (cfg.vtk && last) ? tag + "_enriched" : "enriched" + std::to_string(eL)));
     }
 
