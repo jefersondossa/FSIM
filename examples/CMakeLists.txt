@@ -48,3 +48,7 @@ target_link_libraries(chapaQuad PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_L
 
 add_executable(mixedViga mixedViga.cpp)
 target_link_libraries(mixedViga PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})
+
+add_executable(chapaLConv ChapaLConvergence.cpp)
+target_compile_definitions(chapaLConv PRIVATE CHAPAL_GEO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ChapaL")
+target_link_libraries(chapaLConv PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})

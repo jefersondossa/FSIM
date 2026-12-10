@@ -355,7 +355,9 @@ MatrixDouble ElementEnriched::GatherEnrichedDOFs(Element *globalDisp, int nstate
         // find() (not operator[]) so that non-enriched connects are not inserted
         // in the map.
         auto itEnr = connectEnrichment->find(globalConnects[i]->Index());
-        if (itEnr == connectEnrichment->end() || itEnr->second < 0) continue;
+        // Valid enriched connects are created after the original ones, so their
+        // index is always > 0 (-1 marks a connect selected but not created yet).
+        if (itEnr == connectEnrichment->end() || itEnr->second <= 0) continue;
         for (auto c : fConnect){
             if (c->Index() != itEnr->second) continue;
             for (int k = 0; k < nstate; k++) aEnr(i,k) = c->GetSolution(k);
@@ -441,9 +443,13 @@ void ElementEnriched::AccountForEnrichment(MatrixDouble &Stiffness, VecDouble &R
     std::map<int,int> locIndToEnrichIndex;
     auto globalConnects = fGlobalElement->getConnectivity();
     for (size_t i = 0; i < globalConnects.size(); i++){
-        if (!(*connectEnrichment)[globalConnects[i]->Index()])continue;
-        int enrichConnectIndex = (*connectEnrichment)[globalConnects[i]->Index()];
-        Connect *c;
+        // find() instead of operator[]: operator[] would insert every non-enriched
+        // connect in the map with value 0, and code that reads the map later
+        // (e.g. GatherEnrichedDOFs) would take connect 0 as an enriched connect.
+        auto itEnr = connectEnrichment->find(globalConnects[i]->Index());
+        if (itEnr == connectEnrichment->end() || itEnr->second <= 0) continue;
+        int enrichConnectIndex = itEnr->second;
+        Connect *c = nullptr;
         int locConnectIndex = -1;
         for(int ic = 0; ic < fConnect.size(); ic++) {
             if(fConnect[ic]->Index() == enrichConnectIndex) {
@@ -452,6 +458,11 @@ void ElementEnriched::AccountForEnrichment(MatrixDouble &Stiffness, VecDouble &R
                 locIndToEnrichIndex[locConnectIndex-fGlobalElement->NSides()] = i;
                 break;
             }
+        }
+        if (!c){
+            // The enriched connect is not in this element's connectivity
+            PanicButton();
+            return;
         }
         locConnectIndex -= fGlobalElement->NSides();
         locIndexes.insert(locConnectIndex);

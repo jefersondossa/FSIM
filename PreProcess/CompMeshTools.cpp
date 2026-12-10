@@ -119,18 +119,20 @@ bool CompMeshTools::searchNodeCorrespondence(VecDouble &x, CompMesh *cmesh, int 
         
         for (int k = 0; k < DIM; k++) deltaX[k] = x[k] - x_[k];
         deltaXsi.setZero();
-        
-        elemsearch -> Reference() -> ComputeJacobianSearch(elemsearch->IntegrationData());
 
-        deltaXsi = elemsearch->IntegrationData().fA0Inv*deltaX;    
+        // fA0Inv was already evaluated at the current xsi (before the loop or at
+        // the end of the previous iteration), so it is not recomputed here.
+        deltaXsi = elemsearch->IntegrationData().fA0Inv*deltaX;
 
         xsi += deltaXsi;
         x_.setZero();
-        
+
         integdata.fAdimCoord = xsi;
-        
+
+        // Shape functions (fPhi) and jacobian at the new xsi: computed ONCE per
+        // iteration (it used to be recomputed for every element node).
+        elemsearch -> Reference() -> ComputeJacobianSearch(elemsearch->IntegrationData());
         for (int i=0; i<nElNodes; i++){
-            elemsearch -> Reference() -> ComputeJacobianSearch(elemsearch->IntegrationData());
             VecDouble xint = cmesh->Reference()->NodeVec()[connec[i]] -> getCoordinates();
             for (int k = 0; k < DIM; k++)x_[k] += xint[k] * integdata.fPhi[i];
         };

@@ -1,4 +1,5 @@
 #include "MEFGGlobalLocalTools.h"
+#include <limits>
 #include "GeoMesh.h"
 #include "CompMesh.h"
 #include "Elasticity2D.h"
@@ -6,6 +7,64 @@
 #include "CompMeshTools.h"
 #include "ElementEnriched.h"
 #include "ElementMixed.h"
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+// Bounding box of each candidate element of cmesh (material == material and the
+// mesh dimension), stored as bbox[2*dim*e + 2*k] = min_k, bbox[2*dim*e + 2*k + 1]
+// = max_k. The box is enlarged by 5% of its largest side, which covers the
+// tolerance accepted by searchNodeCorrespondence (parametric coordinates up to
+// 1% outside the element) and curved (quadratic) edges.
+void BuildSearchBoxes(CompMesh *cmesh, int material,
+                      std::vector<char> &isCandidate, std::vector<REAL> &bbox){
+
+    const int dim = cmesh->Dimension();
+    const int nel = cmesh->NElements();
+    isCandidate.assign(nel, 0);
+    bbox.assign(2*dim*nel, 0.);
+
+    for (int e = 0; e < nel; e++){
+        Element *el = cmesh->ElementVec()[e];
+        if (!el || !el->Reference()) continue;
+        if (el->Reference()->Material() != material) continue;
+        if (el->Dimension() != dim) continue;
+        isCandidate[e] = 1;
+
+        REAL *box = &bbox[2*dim*e];
+        for (int k = 0; k < dim; k++){
+            box[2*k]   =  std::numeric_limits<REAL>::max();
+            box[2*k+1] = -std::numeric_limits<REAL>::max();
+        }
+        VecInt &geoNodes = el->Reference()->getGeometricNodes();
+        for (int a = 0; a < geoNodes.size(); a++){
+            Node *node = cmesh->Reference()->NodeVec()[geoNodes[a]];
+            for (int k = 0; k < dim; k++){
+                const REAL xk = node->getCoordinateValue(k);
+                box[2*k]   = std::min(box[2*k], xk);
+                box[2*k+1] = std::max(box[2*k+1], xk);
+            }
+        }
+        REAL size = 0.;
+        for (int k = 0; k < dim; k++) size = std::max(size, box[2*k+1] - box[2*k]);
+        const REAL tol = 0.05*size;
+        for (int k = 0; k < dim; k++){
+            box[2*k]   -= tol;
+            box[2*k+1] += tol;
+        }
+    }
+}
+
+inline bool InsideBox(const std::vector<REAL> &bbox, int e, int dim, const VecDouble &x){
+    const REAL *box = &bbox[2*dim*e];
+    for (int k = 0; k < dim; k++){
+        if (x[k] < box[2*k] || x[k] > box[2*k+1]) return false;
+    }
+    return true;
+}
+
+} // namespace
 
 void MEFGGlobalLocalTools::LocalToGlobalCorrespondence(CompMesh *cmeshG, CompMesh *cmeshL, 
                                                        std::map<int,int> &globalElementCorrespondence, 
@@ -21,6 +80,14 @@ void MEFGGlobalLocalTools::LocalToGlobalCorrespondence(CompMesh *cmeshG, CompMes
 
     MatrixDouble globalNode;
     int elCorr;
+
+    // Candidate global elements (overlapping region, domain dimension) and their
+    // bounding boxes, enlarged by a tolerance. The Newton search of
+    // CompMeshTools::searchNodeCorrespondence is only run in elements whose box
+    // contains the point, instead of in every element of the mesh.
+    std::vector<char> isCandidate;
+    std::vector<REAL> bbox;
+    BuildSearchBoxes(cmeshG, overlappingRegion, isCandidate, bbox);
 
     for (int i=0; i<cmeshL->NElements(); i++){
         if(cmeshL->ElementVec()[i]->Dimension() == cmeshL->Dimension() || cmeshL->ElementVec()[i]->Reference()->Material() == overlappingNHDirichletBoundary){
@@ -41,8 +108,8 @@ void MEFGGlobalLocalTools::LocalToGlobalCorrespondence(CompMesh *cmeshG, CompMes
                 for(int k = 0; k < dimension; k++) x[k] = localElement->getIntegPointCoordinatesValue(index)[k];
 
                 for (elCorr; elCorr<cmeshG->NElements(); elCorr++){
-                    if(cmeshG->ElementVec()[elCorr]->Reference()->Material() != overlappingRegion) continue;
-                    if(cmeshG->ElementVec()[elCorr]->Dimension() != cmeshG->Dimension()) continue;
+                    if (!isCandidate[elCorr]) continue;
+                    if (!InsideBox(bbox, elCorr, dimension, x)) continue;
                     globalElement = cmeshG->ElementVec()[elCorr];
 
                     if(CompMeshTools ::searchNodeCorrespondence(x, cmeshG, elCorr, xsiCorr, globalElement)){
@@ -511,4 +578,102 @@ void MEFGGlobalLocalTools::CreateMixedEnrichedModel(
     }
 
     cmeshG->NGlobalDOF() = nGlobalDOF;
+}
+
+int MEFGGlobalLocalTools::SelectEnrichedConnects(CompMesh *dispMeshG, int overlappingRegion,
+                                                 const std::set<int> &dirichletMaterials,
+                                                 const VecDouble &singularPoint, int nLayers,
+                                                 std::map<int,int> &enrichedConnects){
+
+    const int dim = dispMeshG->Dimension();
+    GeoMesh *gmesh = dispMeshG->Reference();
+
+    std::vector<Element*> overlapEls;
+    std::set<int> forbidden;          // connects that can never be enriched
+
+    for (auto el : dispMeshG->ElementVec()){
+        if (!el || !el->Reference()) continue;
+        const int mat = el->Reference()->Material();
+        auto connects = el->getConnectivity();
+
+        if (dirichletMaterials.count(mat)){
+            for (auto c : connects) forbidden.insert(c->Index());
+            continue;
+        }
+        if (el->Dimension() != dim) continue;
+
+        if (mat == overlappingRegion){
+            overlapEls.push_back(el);
+        } else {
+            // Connects shared with elements outside the local domain
+            for (auto c : connects) forbidden.insert(c->Index());
+        }
+    }
+
+    if (overlapEls.empty()){
+        std::cout << "SelectEnrichedConnects: no element with material " << overlappingRegion << std::endl;
+        PanicButton();
+        return 0;
+    }
+
+    std::vector<Element*> selected;
+
+    if (nLayers <= 0){
+        selected = overlapEls;
+    } else {
+        // Connect of the geometric node closest to the singular point. For
+        // isoparametric elements connect i corresponds to geometric node i.
+        int singularConnect = -1;
+        REAL minDist = std::numeric_limits<REAL>::max();
+        for (auto el : overlapEls){
+            VecInt &geoNodes = el->Reference()->getGeometricNodes();
+            auto connects = el->getConnectivity();
+            if (static_cast<int>(connects.size()) != geoNodes.size()){
+                std::cout << "SelectEnrichedConnects: only isoparametric elements are supported" << std::endl;
+                PanicButton();
+                return 0;
+            }
+            for (int i = 0; i < geoNodes.size(); i++){
+                REAL dist = 0.;
+                for (int k = 0; k < singularPoint.size(); k++){
+                    REAL d = gmesh->NodeVec()[geoNodes[i]]->getCoordinateValue(k) - singularPoint[k];
+                    dist += d*d;
+                }
+                if (dist < minDist){
+                    minDist = dist;
+                    singularConnect = connects[i]->Index();
+                }
+            }
+        }
+
+        // Layer by layer: an element joins the set when it shares a connect with
+        // the connects already reached
+        std::set<int> reached = {singularConnect};
+        std::vector<bool> isSelected(overlapEls.size(), false);
+        for (int layer = 0; layer < nLayers; layer++){
+            std::set<int> newReached = reached;
+            for (size_t e = 0; e < overlapEls.size(); e++){
+                if (isSelected[e]) continue;
+                auto connects = overlapEls[e]->getConnectivity();
+                bool touches = false;
+                for (auto c : connects) if (reached.count(c->Index())) {touches = true; break;}
+                if (!touches) continue;
+                isSelected[e] = true;
+                for (auto c : connects) newReached.insert(c->Index());
+            }
+            reached = newReached;
+        }
+        for (size_t e = 0; e < overlapEls.size(); e++) if (isSelected[e]) selected.push_back(overlapEls[e]);
+    }
+
+    int count = 0;
+    for (auto el : selected){
+        for (auto c : el->getConnectivity()){
+            if (forbidden.count(c->Index())) continue;
+            if (enrichedConnects.count(c->Index())) continue;
+            enrichedConnects[c->Index()] = -1;
+            count++;
+        }
+    }
+    return count;
 }

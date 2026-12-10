@@ -1,4 +1,9 @@
 #include "GmshTools.h"
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <iomanip>
+#include <cstdio>
 #include "ShapeHexahedron.h"
 #include "ShapeOneDLin.h"
 #include "ShapeOneDQua.h"
@@ -1333,3 +1338,41 @@ Element* InsertElement(GeoMesh * gmesh, int & physical_identifier, int & el_type
     return gel;
 };
 */
+
+bool GmshTools::GenerateMesh(const std::string &geoFile, const std::string &mshFile,
+                             int dimension, int order,
+                             const std::map<std::string, double> &parameters,
+                             const std::string &gmshExecutable){
+
+    if (!std::ifstream(geoFile).good()){
+        std::cerr << "GmshTools::GenerateMesh: geometry file not found: " << geoFile << std::endl;
+        return false;
+    }
+
+    std::string exe = gmshExecutable;
+    if (exe.empty()){
+        const char *env = std::getenv("GMSH_EXECUTABLE");
+        exe = env ? env : "gmsh";
+    }
+
+    // Paths are quoted so that folders with spaces are accepted
+    std::ostringstream cmd;
+    cmd << "\"" << exe << "\" \"" << geoFile << "\" -" << dimension
+        << " -order " << order << " -format msh41";
+    for (const auto &par : parameters){
+        cmd << " -setnumber " << par.first << " " << std::setprecision(17) << par.second;
+    }
+    cmd << " -o \"" << mshFile << "\" > \"" << mshFile << ".log\" 2>&1";
+
+    // Removes an old mesh, so that a failed run is not mistaken for a successful one
+    std::remove(mshFile.c_str());
+
+    const int status = std::system(cmd.str().c_str());
+    if (status != 0 || !std::ifstream(mshFile).good()){
+        std::cerr << "GmshTools::GenerateMesh: gmsh failed (status " << status << ").\n"
+                  << "Command: " << cmd.str() << "\n"
+                  << "See " << mshFile << ".log" << std::endl;
+        return false;
+    }
+    return true;
+}
