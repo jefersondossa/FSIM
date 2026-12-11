@@ -1,5 +1,6 @@
 #include "MEFGGlobalLocalTools.h"
 #include <limits>
+#include <cmath>
 #include "GeoMesh.h"
 #include "CompMesh.h"
 #include "Elasticity2D.h"
@@ -690,6 +691,114 @@ int MEFGGlobalLocalTools::SelectEnrichedConnects(CompMesh *dispMeshG, int overla
             enrichedConnects[c->Index()] = -1;
             count++;
         }
+    }
+    return count;
+}
+
+int MEFGGlobalLocalTools::SelectEnrichedConnectsBuffer(CompMesh *dispMeshG, int overlappingRegion,
+                                                       const std::set<int> &dirichletMaterials,
+                                                       CompMesh *cmeshL, int interfaceMaterial,
+                                                       REAL bufferThickness,
+                                                       std::map<int,int> &enrichedConnects,
+                                                       REAL &effectiveBuffer){
+
+    const int dim = dispMeshG->Dimension();
+    GeoMesh *gmeshG = dispMeshG->Reference();
+    GeoMesh *gmeshL = cmeshL->Reference();
+    effectiveBuffer = std::nan("");
+
+    // Interface of the local model: straight segments between the corner nodes of
+    // the local boundary elements of material interfaceMaterial
+    std::vector<std::pair<VecDouble, VecDouble>> segments;
+    for (auto el : cmeshL->ElementVec()){
+        if (!el || !el->Reference()) continue;
+        if (el->Reference()->Material() != interfaceMaterial) continue;
+        if (el->Dimension() != dim-1) continue;
+        VecInt &geoNodes = el->Reference()->getGeometricNodes();
+        if (geoNodes.size() < 2){
+            std::cout << "SelectEnrichedConnectsBuffer: interface element with less than 2 nodes" << std::endl;
+            PanicButton();
+            return 0;
+        }
+        VecDouble a(dim), b(dim);
+        for (int k = 0; k < dim; k++){
+            a[k] = gmeshL->NodeVec()[geoNodes[0]]->getCoordinateValue(k);
+            b[k] = gmeshL->NodeVec()[geoNodes[1]]->getCoordinateValue(k);
+        }
+        segments.push_back({a, b});
+    }
+    if (segments.empty() && bufferThickness > 0.){
+        std::cout << "SelectEnrichedConnectsBuffer: no local element with material " << interfaceMaterial << std::endl;
+        PanicButton();
+        return 0;
+    }
+
+    auto distanceToInterface = [&](int globalNode){
+        VecDouble x(dim);
+        for (int k = 0; k < dim; k++) x[k] = gmeshG->NodeVec()[globalNode]->getCoordinateValue(k);
+        REAL minDist = std::numeric_limits<REAL>::max();
+        for (auto &seg : segments){
+            VecDouble ab = seg.second - seg.first;
+            const REAL len2 = ab.squaredNorm();
+            REAL t = len2 > 0. ? (x - seg.first).dot(ab) / len2 : 0.;
+            t = std::min(1., std::max(0., t));
+            minDist = std::min(minDist, (x - (seg.first + t*ab)).norm());
+        }
+        return minDist;
+    };
+
+    // Relative tolerance: the buffer boundary usually lies on element edges
+    REAL scale = bufferThickness;
+    for (auto &seg : segments) scale = std::max(scale, (seg.second - seg.first).norm());
+    const REAL tol = 1.e-8 * std::max(scale, REAL(1.e-12));
+
+    std::set<int> forbidden;            // connects that can never be enriched
+    std::vector<Element*> coreEls;      // overlapping elements outside the buffer zone
+
+    for (auto el : dispMeshG->ElementVec()){
+        if (!el || !el->Reference()) continue;
+        const int mat = el->Reference()->Material();
+        auto connects = el->getConnectivity();
+
+        if (dirichletMaterials.count(mat)){
+            for (auto c : connects) forbidden.insert(c->Index());
+            continue;
+        }
+        if (el->Dimension() != dim) continue;
+
+        bool isCore = (mat == overlappingRegion);
+        if (isCore && bufferThickness > 0.){
+            VecInt &geoNodes = el->Reference()->getGeometricNodes();
+            for (int a = 0; a < geoNodes.size() && isCore; a++){
+                if (distanceToInterface(geoNodes[a]) < bufferThickness - tol) isCore = false;
+            }
+        }
+        if (isCore) coreEls.push_back(el);
+        else for (auto c : connects) forbidden.insert(c->Index());
+    }
+
+    int count = 0;
+    for (auto el : coreEls){
+        for (auto c : el->getConnectivity()){
+            if (forbidden.count(c->Index())) continue;
+            if (enrichedConnects.count(c->Index())) continue;
+            enrichedConnects[c->Index()] = -1;
+            count++;
+        }
+    }
+
+    // Buffer actually obtained: minimum distance from the support of the
+    // enrichment (elements with at least one enriched connect) to the interface
+    if (count > 0 && !segments.empty()){
+        REAL minDist = std::numeric_limits<REAL>::max();
+        for (auto el : coreEls){
+            bool inSupport = false;
+            for (auto c : el->getConnectivity()) if (enrichedConnects.count(c->Index())) { inSupport = true; break; }
+            if (!inSupport) continue;
+            VecInt &geoNodes = el->Reference()->getGeometricNodes();
+            for (int a = 0; a < geoNodes.size(); a++) minDist = std::min(minDist, distanceToInterface(geoNodes[a]));
+        }
+        effectiveBuffer = minDist;
     }
     return count;
 }

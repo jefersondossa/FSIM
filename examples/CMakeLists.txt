@@ -52,3 +52,7 @@ target_link_libraries(mixedViga PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_L
 add_executable(chapaLConv ChapaLConvergence.cpp)
 target_compile_definitions(chapaLConv PRIVATE CHAPAL_GEO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ChapaL")
 target_link_libraries(chapaLConv PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})
+
+add_executable(bubbleConv BubbleConvergence.cpp)
+target_compile_definitions(bubbleConv PRIVATE BUBBLE_GEO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Bubble")
+target_link_libraries(bubbleConv PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})

@@ -9,17 +9,20 @@
 //   2. solves the global problem;
 //   3. solves the local problem (Dirichlet data interpolated from the global one);
 //   4. builds the enriched global model, selecting automatically the enriched
-//      connects (MEFGGlobalLocalTools::SelectEnrichedConnects);
+//      connects outside the buffer zone (MEFGGlobalLocalTools::SelectEnrichedConnectsBuffer,
+//      as in BubbleConvergence.cpp) or around the corner (SelectEnrichedConnects, layers);
 //   5. repeats 3-4 for the requested number of global-local iterations;
 //   6. computes the errors of the global, local and enriched solutions with respect
-//      to the exact (Williams, mode I) solution of the re-entrant corner.
+//      to the exact (Williams, mode I) solution of the re-entrant corner, and the
+//      strain energy U = 1/2 sol.rhs of the global and enriched models with its
+//      relative error |U - Uref|/Uref.
 // At the end it prints convergence tables and writes them to CSV files.
 //
 // Only the displacement field is enriched, also in the mixed formulation.
 //
 // Usage (all arguments optional, key=value):
 //   ./chapaLConv form=both eG=2,4,8 eL=8,16,32 order=2 nu=0.3 iterations=2
-//                layers=1 out=ChapaL_results vtk=0
+//                buffer=0 pOrder=1 pDisc=1 Uref=<value> out=ChapaL_results vtk=0
 //   form       elast | mixed | both
 //   eG, eL     elements per line (each line has length 0.5, h = 0.5/n) of the
 //              global and local meshes. Lists are paired run by run; a list with a
@@ -28,11 +31,34 @@
 //   order      geometric (and displacement) order of the elements (2: Q9)
 //   E, nu      material data (plane strain)
 //   iterations number of global-local iterations
-//   layers     enriched region: >0 number of element layers around the corner
-//              (1 reproduces the hand-picked connects of mefgGlobalLocal.cpp),
-//              0 whole overlapping region
+//   buffer     thickness of the buffer zone: the part of the overlapping region
+//              closer than `buffer` to the boundary between the local and the global
+//              models (the local Dirichlet boundary, material 2 of chapaLLocal.geo),
+//              where no global connect is enriched. The enrichment stays in the
+//              region around the corner; the notch faces are not part of that
+//              boundary. The enrichment is defined by global elements, so the buffer
+//              obtained is rounded up to whole global elements (reported as
+//              "effective buffer"). 0 (default): enrich every connect of the
+//              overlapping region not shared with the rest of the global mesh.
+//   layers     alternative (topological) selection, used instead of the buffer when
+//              > 0: number of element layers around the corner (1 reproduces the
+//              hand-picked connects of mefgGlobalLocal.cpp). Default 0 (buffer).
+//   pOrder     order of the pressure space of the mixed formulation (hierarchical
+//              shape functions; 0 = constant per element)
+//   pDisc      1: discontinuous pressure (independent DOFs per element),
+//              0: continuous pressure (e.g. order=2 pOrder=1 pDisc=0: Taylor-Hood)
+//   Uref       reference strain energy. Default: exact value of the Williams
+//              solution, U = 1/2 int_{Gamma_N} t.u ds (Clapeyron; the notch faces
+//              are traction free and the supports do no work)
 //   out        output folder (meshes, csv and vtu files)
 //   vtk        1 to write .vtu files of every model (last iteration)
+//
+// Strain energy: computed as in mef.cpp / mefgGlobalLocal.cpp, U = 1/2 sol.rhs,
+// for the global and enriched models (homogeneous Dirichlet data, so the penalty
+// does no work). It is not computed for the local model: its Dirichlet data are
+// not homogeneous (the penalty terms dominate sol.rhs) and it covers only part of
+// the domain. Since U - U_h = 1/2 ||u - u_h||_E^2 for the displacement
+// formulation, eU converges with twice the rate of the energy norm.
 //------------------------------------------------------------------------------
 
 #include "GeoMesh.h"
@@ -49,7 +75,10 @@
 #include "GlobalLocalEnrichment.h"
 #include "MixedGlobalLocalEnrichment.h"
 #include "MEFGGlobalLocalTools.h"
+#include "GlobalLocalConvergence.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -60,6 +89,8 @@
 #endif
 
 namespace fs = std::filesystem;
+using GLConv::ModelResult;
+using GLConv::RunResult;
 
 //------------------------------------------------------------------------------
 // Problem data
@@ -128,6 +159,39 @@ namespace ChapaL {
             force[1] = sxy*nx + syy*ny;
         };
     }
+
+    /// Neumann boundaries: material, end points and outward normal
+    struct NeumannEdge { int mat; REAL x0, y0, x1, y1, nx, ny; };
+    std::vector<NeumannEdge> NeumannEdges(){
+        const REAL r = sqrt(2.), b = sqrt(2.)/2., s = sqrt(2.)/2.;
+        return {{matAB,  r, 0., 0.,  r,  s,  s},     // A -> B
+                {matBC, 0.,  r, -b,  b, -s,  s},     // B -> C
+                {matEF, -b, -b, 0., -r, -s, -s},     // E -> F
+                {matFA, 0., -r,  r, 0.,  s, -s}};    // F -> A
+    }
+
+    /// Exact strain energy U = 1/2 int_{Gamma_N} t.u ds (Clapeyron). The notch faces
+    /// are traction free and the supports do no work (u = 0 at D, u_y = 0 at A).
+    REAL ExactStrainEnergy(REAL young, REAL nu){
+        auto exact = ExactSolution(young, nu);
+        VecDouble x(2), u(2), t(2);
+        MatrixDouble gradU(2,2);
+        std::vector<REAL> pts, wts;
+        GLConv::CompositeGauss(0., 1., 200, pts, wts);
+        REAL work = 0.;
+        for (auto &e : NeumannEdges()){
+            auto traction = Traction(e.nx, e.ny);
+            const REAL len = sqrt((e.x1-e.x0)*(e.x1-e.x0) + (e.y1-e.y0)*(e.y1-e.y0));
+            for (size_t q = 0; q < pts.size(); q++){
+                x[0] = e.x0 + pts[q]*(e.x1-e.x0);
+                x[1] = e.y0 + pts[q]*(e.y1-e.y0);
+                exact(x, u, gradU);
+                traction(x, t);
+                work += (t[0]*u[0] + t[1]*u[1]) * wts[q] * len;
+            }
+        }
+        return 0.5 * work;
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -135,28 +199,24 @@ namespace ChapaL {
 //------------------------------------------------------------------------------
 struct Config {
     std::vector<std::string> forms = {"elast", "mixed"};
-    std::vector<int> eG = {8};
+    std::vector<int> eG = {4, 8, 16, 32};
     std::vector<int> eL = {8, 16, 32, 64};
     int order = 2;
     REAL young = 1.;
     REAL nu = 0.3;
     int iterations = 2;
-    int layers = 0;
+    REAL buffer = 0.25;                 // thickness of the buffer zone (no enrichment)
+    int layers = 0;                   // > 0: layers around the corner instead of the buffer
+    GLConv::PressureSpace pressure;   // pOrder = 1, pDisc = 1
+    REAL Uref = GLConv::NaN();        // NaN: exact value (computed in main)
     std::string out = "ChapaL_results";
     bool vtk = false;
 };
 
-std::vector<int> ParseIntList(const std::string &s){
-    std::vector<int> v;
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, ',')) if (!item.empty()) v.push_back(std::stoi(item));
-    return v;
-}
-
 void PrintUsage(){
     std::cout << "Usage: chapaLConv [form=elast|mixed|both] [eG=2,4,8] [eL=8,16,32] [order=2]\n"
-              << "                  [E=1] [nu=0.3] [iterations=2] [layers=1] [out=ChapaL_results] [vtk=0]\n"
+              << "                  [E=1] [nu=0.3] [iterations=2] [buffer=0] [layers=0] [pOrder=1] [pDisc=1]\n"
+              << "                  [Uref=<exact>] [out=ChapaL_results] [vtk=0]\n"
               << "See the header of examples/ChapaLConvergence.cpp for details.\n";
 }
 
@@ -172,58 +232,32 @@ bool ParseArguments(int argc, char **argv, Config &cfg){
             else if (val == "elast" || val == "mixed") cfg.forms = {val};
             else { std::cerr << "form must be elast, mixed or both\n"; return false; }
         }
-        else if (key == "eG") cfg.eG = ParseIntList(val);
-        else if (key == "eL") cfg.eL = ParseIntList(val);
+        else if (key == "eG") cfg.eG = GLConv::ParseIntList(val);
+        else if (key == "eL") cfg.eL = GLConv::ParseIntList(val);
         else if (key == "order") cfg.order = std::stoi(val);
         else if (key == "E") cfg.young = std::stod(val);
         else if (key == "nu") cfg.nu = std::stod(val);
         else if (key == "iterations") cfg.iterations = std::stoi(val);
+        else if (key == "buffer") cfg.buffer = std::stod(val);
         else if (key == "layers") cfg.layers = std::stoi(val);
+        else if (GLConv::ParsePressureOption(key, val, cfg.pressure)) {}
+        else if (key == "Uref") cfg.Uref = std::stod(val);
         else if (key == "out") cfg.out = val;
         else if (key == "vtk") cfg.vtk = (std::stoi(val) != 0);
         else { std::cerr << "Unknown option: " << key << "\n"; PrintUsage(); return false; }
     }
 
-    // Pairs the refinement lists (a single value is broadcast)
-    const size_t nRuns = std::max(cfg.eG.size(), cfg.eL.size());
-    if (cfg.eG.empty() || cfg.eL.empty() ||
-        (cfg.eG.size() != nRuns && cfg.eG.size() != 1) ||
-        (cfg.eL.size() != nRuns && cfg.eL.size() != 1)){
-        std::cerr << "eG and eL must have the same number of values (or a single one)\n";
+    if (!GLConv::PairRefinementLists(cfg.eG, cfg.eL)) return false;
+    if (cfg.iterations < 1){ std::cerr << "iterations must be >= 1\n"; return false; }
+    if (cfg.buffer < 0.){ std::cerr << "buffer must be >= 0\n"; return false; }
+    if (cfg.layers > 0 && cfg.buffer > 0.){
+        std::cerr << "Use either buffer (buffer zone) or layers (layers around the corner), not both\n";
         return false;
     }
-    if (cfg.eG.size() == 1) cfg.eG.assign(nRuns, cfg.eG[0]);
-    if (cfg.eL.size() == 1) cfg.eL.assign(nRuns, cfg.eL[0]);
-    for (size_t i = 0; i < nRuns; i++){
-        if (cfg.eG[i] <= 0 || cfg.eL[i] <= 0 || cfg.eL[i] % cfg.eG[i] != 0){
-            std::cerr << "Run " << i << ": eL (" << cfg.eL[i] << ") must be a positive multiple of eG ("
-                      << cfg.eG[i] << "): the local mesh must be nested in the global one.\n";
-            return false;
-        }
+    if (std::find(cfg.forms.begin(), cfg.forms.end(), "mixed") != cfg.forms.end()){
+        if (!GLConv::CheckPressureSpace(cfg.pressure, cfg.order)) return false;
     }
-    if (cfg.iterations < 1){ std::cerr << "iterations must be >= 1\n"; return false; }
     return true;
-}
-
-//------------------------------------------------------------------------------
-// Results
-//------------------------------------------------------------------------------
-struct ModelResult {
-    int ndof = 0;
-    VecDouble errors = VecDouble::Zero(4);
-};
-
-struct RunResult {
-    int eG = 0, eL = 0;
-    int nEnrichedConnects = 0;
-    ModelResult global;
-    std::vector<ModelResult> local;     // one per global-local iteration
-    std::vector<ModelResult> enriched;  // one per global-local iteration
-};
-
-std::vector<std::string> ErrorNames(const std::string &form){
-    if (form == "elast") return {"L2(u)", "Energy", "L2(sigma)", "H1semi(u)"};
-    return {"L2(u)", "L2(p)", "H1semi(u)", "L2(div u)"};
 }
 
 //------------------------------------------------------------------------------
@@ -251,6 +285,24 @@ GeoMesh *CreateGeoMesh(const std::string &geoName, int nEl, const Config &cfg){
 //------------------------------------------------------------------------------
 // Displacement formulation (Elasticity2D)
 //------------------------------------------------------------------------------
+
+/// Boundary conditions of the global displacement mesh
+void InsertGlobalBCs(CompMesh *cmesh){
+    using namespace ChapaL;
+    MatrixDouble val1(2,2); val1.setZero();
+    VecDouble val2(2); val2.setZero();
+    cmesh->InsertMaterial(new L2Projection(matFixed, dimension-2, BoundaryConditionType::kDirichlet, val1, val2));
+    val2[1] = 1.0;
+    cmesh->InsertMaterial(new L2Projection(matVertical, dimension-2, BoundaryConditionType::kDirectionalHomogeneousDirichlet, val1, val2));
+    val2.setZero();
+
+    for (auto &e : NeumannEdges()){
+        L2Projection *proj = new L2Projection(e.mat, dimension-1, BoundaryConditionType::kNeumann, val1, val2);
+        proj->SetForcingFunction(Traction(e.nx, e.ny));
+        cmesh->InsertMaterial(proj);
+    }
+}
+
 CompMesh *CreateGlobalElast(GeoMesh *gmesh, const Config &cfg){
     using namespace ChapaL;
     CompMesh *cmesh = new CompMesh(gmesh, ApproxType::EIsoparametric);
@@ -261,23 +313,7 @@ CompMesh *CreateGlobalElast(GeoMesh *gmesh, const Config &cfg){
         elast->SetExactSolution(exact);
         cmesh->InsertMaterial(elast);
     }
-
-    MatrixDouble val1(2,2); val1.setZero();
-    VecDouble val2(2); val2.setZero();
-    cmesh->InsertMaterial(new L2Projection(matFixed, dimension-2, BoundaryConditionType::kDirichlet, val1, val2));
-    val2[1] = 1.0;
-    cmesh->InsertMaterial(new L2Projection(matVertical, dimension-2, BoundaryConditionType::kDirectionalHomogeneousDirichlet, val1, val2));
-    val2.setZero();
-
-    const REAL s = sqrt(2.)/2.;
-    const std::vector<std::pair<int, std::pair<REAL,REAL>>> neumann = {
-        {matAB, { s,  s}}, {matBC, {-s,  s}}, {matEF, {-s, -s}}, {matFA, { s, -s}}};
-    for (auto &bc : neumann){
-        L2Projection *proj = new L2Projection(bc.first, dimension-1, BoundaryConditionType::kNeumann, val1, val2);
-        proj->SetForcingFunction(Traction(bc.second.first, bc.second.second));
-        cmesh->InsertMaterial(proj);
-    }
-
+    InsertGlobalBCs(cmesh);
     cmesh->AutoBuild();
     return cmesh;
 }
@@ -308,36 +344,13 @@ MixedCompMesh *CreateGlobalMixed(GeoMesh *gmesh, const Config &cfg){
     meshvector[0] = new CompMesh(gmesh, ApproxType::EIsoparametric);
     meshvector[0]->InsertMaterial(new WeakForm(matGlobal, 2));
     meshvector[0]->InsertMaterial(new WeakForm(matOverlap, 2));
-
-    MatrixDouble val1(2,2); val1.setZero();
-    VecDouble val2(2); val2.setZero();
-    meshvector[0]->InsertMaterial(new L2Projection(matFixed, dimension-2, BoundaryConditionType::kDirichlet, val1, val2));
-    val2[1] = 1.0;
-    meshvector[0]->InsertMaterial(new L2Projection(matVertical, dimension-2, BoundaryConditionType::kDirectionalHomogeneousDirichlet, val1, val2));
-    val2.setZero();
-
-    const REAL s = sqrt(2.)/2.;
-    const std::vector<std::pair<int, std::pair<REAL,REAL>>> neumann = {
-        {matAB, { s,  s}}, {matBC, {-s,  s}}, {matEF, {-s, -s}}, {matFA, { s, -s}}};
-    for (auto &bc : neumann){
-        L2Projection *proj = new L2Projection(bc.first, dimension-1, BoundaryConditionType::kNeumann, val1, val2);
-        proj->SetForcingFunction(Traction(bc.second.first, bc.second.second));
-        meshvector[0]->InsertMaterial(proj);
-    }
+    InsertGlobalBCs(meshvector[0]);
     meshvector[0]->AutoBuild();
 
-    // Pressure space (hierarchical, linear, discontinuous)
-    meshvector[1] = new CompMesh(gmesh, ApproxType::EHierarquic);
-    meshvector[1]->SetDefaultOrder(1);
-    meshvector[1]->InsertMaterial(new WeakForm(matGlobal, 1));
-    meshvector[1]->InsertMaterial(new WeakForm(matOverlap, 1));
-    MatrixDouble val4(1,1); val4.setZero();
-    VecDouble val5(1); val5.setZero();
-    for (int mat : {matFixed, matVertical, matAB, matBC, matEF, matFA}){
-        meshvector[1]->InsertMaterial(new L2Projection(mat, 1, BoundaryConditionType::kNeumann, val4, val5));
-    }
-    meshvector[1]->CreateDisconnectedElements();
-    meshvector[1]->AutoBuild();
+    // Pressure space (hierarchical, order and continuity from the configuration)
+    meshvector[1] = GLConv::CreatePressureMesh(gmesh, {matGlobal, matOverlap},
+                                               {matFixed, matVertical, matAB, matBC, matEF, matFA},
+                                               cfg.pressure);
 
     MixedCompMesh *cmesh = new MixedCompMesh(meshvector);
     auto exact = ExactSolution(cfg.young, cfg.nu);
@@ -361,14 +374,7 @@ MixedCompMesh *CreateLocalMixed(GeoMesh *gmesh, CompMesh *cmeshG, const Config &
                                                      &elCorr, &nodeCorr, cmeshG));
     meshvector[0]->AutoBuild();
 
-    meshvector[1] = new CompMesh(gmesh, ApproxType::EHierarquic);
-    meshvector[1]->SetDefaultOrder(1);
-    meshvector[1]->InsertMaterial(new WeakForm(matLocal, 1));
-    MatrixDouble val4(1,1); val4.setZero();
-    VecDouble val5(1); val5.setZero();
-    meshvector[1]->InsertMaterial(new L2Projection(matInterface, 1, BoundaryConditionType::kNeumann, val4, val5));
-    meshvector[1]->CreateDisconnectedElements();
-    meshvector[1]->AutoBuild();
+    meshvector[1] = GLConv::CreatePressureMesh(gmesh, {matLocal}, {matInterface}, cfg.pressure);
 
     MixedCompMesh *cmesh = new MixedCompMesh(meshvector);
     MixedElasticity *mixed = new MixedElasticity(matLocal, dimension, cfg.young, cfg.nu);
@@ -379,38 +385,8 @@ MixedCompMesh *CreateLocalMixed(GeoMesh *gmesh, CompMesh *cmeshG, const Config &
 }
 
 //------------------------------------------------------------------------------
-// Solution and error evaluation
+// One run (pair of refinement levels)
 //------------------------------------------------------------------------------
-ModelResult SolveAndEvaluate(CompMesh *cmesh, SolverType solver, const std::string &label,
-                  const std::string &form, const Config &cfg, const std::string &vtkName){
-
-    LinearAnalysis an(cmesh, solver);
-    an.Run();
-
-    ModelResult res;
-    an.PostProcessError(res.errors);
-
-    EigenSpMatrix *spMat = dynamic_cast<EigenSpMatrix *>(an.GlobalMatrix());
-    res.ndof = spMat ? static_cast<int>(spMat->Solution().size()) : cmesh->NGlobalDOF();
-
-    auto names = ErrorNames(form);
-    std::cout << "  [" << label << "] ndof = " << res.ndof << std::scientific << std::setprecision(4);
-    for (int k = 0; k < 4; k++) std::cout << "  " << names[k] << " = " << res.errors[k];
-    std::cout << std::defaultfloat << std::endl;
-
-    if (!vtkName.empty()){
-        std::vector<std::string> scalars, vectors = {"Displacement"};
-        // The enriched weak forms only post-process the displacement
-        if (label.rfind("enriched", 0) != 0){
-            if (form == "elast") scalars = {"SigmaX", "SigmaY", "TauXY"};
-            else scalars = {"Pressure"};
-        }
-        cmesh->ClearGraphMesh();
-        VTUGenerator::PrintResults(cmesh, (fs::path(cfg.out) / vtkName).string(), scalars, vectors);
-    }
-    return res;
-}
-
 RunResult RunCase(const std::string &form, int eG, int eL, const Config &cfg){
     using namespace ChapaL;
     const bool mixed = (form == "mixed");
@@ -425,13 +401,14 @@ RunResult RunCase(const std::string &form, int eG, int eL, const Config &cfg){
               << "=============================================================\n";
 
     const std::string tag = form + "_G" + std::to_string(eG) + "_L" + std::to_string(eL);
+    auto vtkFile = [&](const std::string &name){ return (fs::path(cfg.out) / name).string(); };
 
     // Global model
     GeoMesh *gmeshG = CreateGeoMesh("chapaLGlobal", eG, cfg);
     CompMesh *cmeshG = mixed ? static_cast<CompMesh*>(CreateGlobalMixed(gmeshG, cfg))
                              : CreateGlobalElast(gmeshG, cfg);
-    result.global = SolveAndEvaluate(cmeshG, SolverType::ELDLt, "global"+std::to_string(eG), form, cfg,
-                          cfg.vtk ? tag + "_global" : "global"+std::to_string(eG));
+    result.global = GLConv::SolveAndEvaluate(cmeshG, SolverType::ELDLt, "global"+std::to_string(eG), form,
+                          true, cfg.Uref, vtkFile(cfg.vtk ? tag + "_global" : "global"+std::to_string(eG)));
 
     // Local model and local-to-global correspondence
     std::map<int,int> elCorr;
@@ -445,12 +422,27 @@ RunResult RunCase(const std::string &form, int eG, int eL, const Config &cfg){
 
     // Enriched connects (on the global displacement mesh)
     CompMesh *dispMeshG = mixed ? static_cast<MixedCompMesh*>(cmeshG)->MeshVector()[0] : cmeshG;
-    VecDouble singularPoint(2); singularPoint.setZero();
-    result.nEnrichedConnects = MEFGGlobalLocalTools::SelectEnrichedConnects(
-        dispMeshG, matOverlap, {matFixed, matVertical}, singularPoint, cfg.layers, enrichedConnects);
-    std::cout << "  enriched connects: " << result.nEnrichedConnects
-              << (cfg.layers > 0 ? " (" + std::to_string(cfg.layers) + " layer(s) around the corner)"
-                                 : std::string(" (whole overlapping region)")) << std::endl;
+    if (cfg.layers > 0){
+        // Topological selection: element layers around the corner
+        VecDouble singularPoint(2); singularPoint.setZero();
+        result.nEnrichedConnects = MEFGGlobalLocalTools::SelectEnrichedConnects(
+            dispMeshG, matOverlap, {matFixed, matVertical}, singularPoint, cfg.layers, enrichedConnects);
+        std::cout << "  enriched connects: " << result.nEnrichedConnects << " (" << cfg.layers
+                  << " layer(s) around the corner)" << std::endl;
+    } else {
+        // Buffer zone along the boundary with the global model (as in BubbleConvergence.cpp)
+        CompMesh *dispMeshL = mixed ? static_cast<MixedCompMesh*>(cmeshL)->MeshVector()[0] : cmeshL;
+        result.nEnrichedConnects = MEFGGlobalLocalTools::SelectEnrichedConnectsBuffer(
+            dispMeshG, matOverlap, {matFixed, matVertical}, dispMeshL, matInterface, cfg.buffer,
+            enrichedConnects, result.effectiveBuffer);
+        std::cout << "  enriched connects: " << result.nEnrichedConnects << " (buffer requested = " << cfg.buffer
+                  << ", effective = " << result.effectiveBuffer << ")" << std::endl;
+    }
+    if (result.nEnrichedConnects == 0){
+        std::cerr << "No connect to enrich with eG = " << eG << ": the buffer (" << cfg.buffer
+                  << ") covers the whole overlapping region. Reduce the buffer or refine the global mesh.\n";
+        std::exit(1);
+    }
 
     // The local problem has no Neumann boundary shared with the global one
     const int noNeumannOverlap = -1;
@@ -463,93 +455,21 @@ RunResult RunCase(const std::string &form, int eG, int eL, const Config &cfg){
         const bool last = (it == cfg.iterations - 1);
         std::cout << "  -- global-local iteration " << it+1 << std::endl;
 
-        result.local.push_back(SolveAndEvaluate(cmeshL, SolverType::ELDLt, "local   " , form, cfg,
-                                     (cfg.vtk && last) ? tag + "_local" : "local" + std::to_string(eL)));
+        // No strain energy for the local model (non-homogeneous Dirichlet data)
+        result.local.push_back(GLConv::SolveAndEvaluate(cmeshL, SolverType::ELDLt, "local   ", form, false, cfg.Uref,
+                               vtkFile((cfg.vtk && last) ? tag + "_local" : "local" + std::to_string(eL))));
 
         if (it == 0){
             if (mixed) MEFGGlobalLocalTools::CreateMixedEnrichedModel(cmeshG, cmeshL, elCorr, nodeCorr, enrichedConnects, noNeumannOverlap, glMixed);
             else       MEFGGlobalLocalTools::CreateEnrichedModel(cmeshG, cmeshL, elCorr, nodeCorr, enrichedConnects, noNeumannOverlap, glElast);
         }
-        result.enriched.push_back(SolveAndEvaluate(cmeshG, SolverType::ELDLt, "enriched", form, cfg,
-                                        (cfg.vtk && last) ? tag + "_enriched" : "enriched" + std::to_string(eL)));
+        result.enriched.push_back(GLConv::SolveAndEvaluate(cmeshG, SolverType::ELDLt, "enriched", form, true, cfg.Uref,
+                                  vtkFile((cfg.vtk && last) ? tag + "_enriched" : "enriched" + std::to_string(eL))));
     }
 
     // The meshes are not deleted: in the mixed model the enriched elements belong to
     // two meshes and the library has no safe ownership rule for them yet.
     return result;
-}
-
-//------------------------------------------------------------------------------
-// Convergence tables
-//------------------------------------------------------------------------------
-
-/// Convergence rate between two runs: log(e1/e0)/log(h1/h0). NaN when h does not change.
-REAL Rate(REAL e0, REAL e1, REAL h0, REAL h1){
-    if (e0 <= 0. || e1 <= 0. || std::abs(h1/h0 - 1.) < 1.e-12) return std::nan("");
-    return std::log(e1/e0) / std::log(h1/h0);
-}
-
-/// Mesh sizes (previous, current) used for the rate between two runs:
-/// hG for the global model, hL for the local one. For the enriched model, hL when
-/// the local mesh changes between the two runs, hG otherwise (local mesh fixed).
-std::pair<REAL,REAL> RateMeshSizes(const std::string &model, const RunResult &prev, const RunResult &cur){
-    const bool useGlobal = (model == "global") || (model == "enriched" && prev.eL == cur.eL);
-    if (useGlobal) return {0.5/prev.eG, 0.5/cur.eG};
-    return {0.5/prev.eL, 0.5/cur.eL};
-}
-
-const ModelResult &ResultOf(const RunResult &run, const std::string &model){
-    if (model == "global") return run.global;
-    if (model == "local")  return run.local.back();
-    return run.enriched.back();
-}
-
-void PrintTable(const std::string &form, const std::string &model, const std::vector<RunResult> &runs){
-    auto names = ErrorNames(form);
-
-    std::cout << "\n" << form << " - " << model << "\n";
-    std::cout << std::setw(5) << "eG" << std::setw(5) << "eL" << std::setw(9) << "ndof";
-    for (auto &n : names) std::cout << std::setw(13) << n << std::setw(7) << "rate";
-    std::cout << "\n";
-
-    for (size_t r = 0; r < runs.size(); r++){
-        const ModelResult &res = ResultOf(runs[r], model);
-        std::cout << std::setw(5) << runs[r].eG << std::setw(5) << runs[r].eL << std::setw(9) << res.ndof;
-        for (int k = 0; k < 4; k++){
-            std::cout << std::setw(13) << std::scientific << std::setprecision(4) << res.errors[k] << std::defaultfloat;
-            REAL rate = std::nan("");
-            if (r > 0){
-                auto h = RateMeshSizes(model, runs[r-1], runs[r]);
-                rate = Rate(ResultOf(runs[r-1], model).errors[k], res.errors[k], h.first, h.second);
-            }
-            if (std::isnan(rate)) std::cout << std::setw(7) << "-";
-            else std::cout << std::setw(7) << std::fixed << std::setprecision(2) << rate << std::defaultfloat;
-        }
-        std::cout << "\n";
-    }
-}
-
-void WriteCSV(const std::string &form, const std::vector<RunResult> &runs, const Config &cfg){
-    fs::path file = fs::path(cfg.out) / ("convergence_" + form + ".csv");
-    std::ofstream csv(file);
-    auto names = ErrorNames(form);
-    csv << "formulation,eG,eL,hG,hL,nu,order,layers,enrichedConnects,model,iteration,ndof";
-    for (auto &n : names) csv << "," << n;
-    csv << "\n" << std::setprecision(10);
-
-    auto line = [&](const RunResult &run, const std::string &model, int it, const ModelResult &res){
-        csv << form << "," << run.eG << "," << run.eL << "," << 0.5/run.eG << "," << 0.5/run.eL << ","
-            << cfg.nu << "," << cfg.order << "," << cfg.layers << "," << run.nEnrichedConnects << ","
-            << model << "," << it << "," << res.ndof;
-        for (int k = 0; k < 4; k++) csv << "," << res.errors[k];
-        csv << "\n";
-    };
-    for (auto &run : runs){
-        line(run, "global", 0, run.global);
-        for (size_t it = 0; it < run.local.size(); it++)    line(run, "local", it+1, run.local[it]);
-        for (size_t it = 0; it < run.enriched.size(); it++) line(run, "enriched", it+1, run.enriched[it]);
-    }
-    std::cout << "\nResults written to " << file.string() << std::endl;
 }
 
 //------------------------------------------------------------------------------
@@ -559,10 +479,10 @@ int main(int argc, char **argv){
     if (!ParseArguments(argc, argv, cfg)) return 1;
     fs::create_directories(cfg.out);
 
-    if (cfg.order < 2){
-        std::cout << "Warning: order = " << cfg.order << ". The mixed formulation uses linear "
-                     "discontinuous pressure, which is not stable with linear displacements.\n";
-    }
+    const bool exactUref = std::isnan(cfg.Uref);
+    if (exactUref) cfg.Uref = ChapaL::ExactStrainEnergy(cfg.young, cfg.nu);
+    std::cout << std::setprecision(12) << "Reference strain energy Uref = " << cfg.Uref
+              << (exactUref ? " (exact, Williams solution)" : " (given)") << std::defaultfloat << std::endl;
 
     std::map<std::string, std::vector<RunResult>> allResults;
     for (auto &form : cfg.forms){
@@ -571,18 +491,38 @@ int main(int argc, char **argv){
         }
     }
 
+    GLConv::StudyInfo info;
+    info.hG = [](int n){ return 0.5/n; };
+    info.hL = [](int n){ return 0.5/n; };
+    info.Uref = cfg.Uref;
+
     std::cout << "\n\n#############################################################\n"
               << " CONVERGENCE SUMMARY (nu = " << cfg.nu << ", order = " << cfg.order
               << ", global-local iterations = " << cfg.iterations << ")\n"
+              << " mixed: pressure " << cfg.pressure.Describe() << "\n"
+              << " enrichment: " << (cfg.layers > 0 ? std::to_string(cfg.layers) + " layer(s) around the corner"
+                                         : "buffer zone of thickness " + std::to_string(cfg.buffer)) << "\n"
               << " local and enriched: values of the last global-local iteration\n"
               << " rate = log(e_i/e_i-1)/log(h_i/h_i-1); h = hG (global), hL (local);\n"
               << " enriched: hL if the local mesh changes between the runs, hG otherwise\n"
+              << " U = 1/2 sol.rhs, eU = |U - Uref|/Uref, Uref = " << std::setprecision(12) << cfg.Uref
+              << std::defaultfloat << "\n"
               << "#############################################################\n";
     for (auto &form : cfg.forms){
-        for (const std::string model : {"global", "local", "enriched"}){
-            PrintTable(form, model, allResults[form]);
+        if (cfg.layers <= 0){
+            std::cout << "\n" << form << " - effective buffer per run:";
+            for (auto &run : allResults[form]) std::cout << "  (eG=" << run.eG << ") " << run.effectiveBuffer;
+            std::cout << "\n";
         }
-        WriteCSV(form, allResults[form], cfg);
+        for (const std::string model : {"global", "local", "enriched"}){
+            GLConv::PrintTable(form, model, allResults[form], info);
+        }
+        GLConv::WriteCSV(fs::path(cfg.out) / ("convergence_" + form + ".csv"), form, allResults[form], info,
+                         {{"nu", std::to_string(cfg.nu)}, {"order", std::to_string(cfg.order)},
+                          {"layers", std::to_string(cfg.layers)},
+                          {"buffer", std::to_string(cfg.buffer)},
+                          {"pOrder", std::to_string(cfg.pressure.order)},
+                          {"pDisc", std::to_string(cfg.pressure.disconnected)}});
     }
     return 0;
 }

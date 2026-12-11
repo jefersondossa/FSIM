@@ -52,7 +52,37 @@ namespace MEFGGlobalLocalTools{
                                const VecDouble &singularPoint, int nLayers,
                                std::map<int,int> &enrichedConnects);
 
-    void CreateEnrichedModel(CompMesh *cmeshG, CompMesh *cmeshL, 
+    /** @brief Selects the global connects to be enriched leaving a buffer zone.
+     *
+     * The buffer zone is the part of the overlapping region (material
+     * overlappingRegion) closer than bufferThickness to the boundary between the
+     * local and the global models, i.e. the local elements of material
+     * interfaceMaterial (Dirichlet boundary of the local model). No enrichment
+     * function has support in the buffer zone.
+     *
+     * An overlapping element is a "core" element when all its geometric nodes are at
+     * a distance >= bufferThickness from the interface. Only connects whose
+     * elements are all core elements are enriched; connects of elements outside the
+     * overlapping region or of materials in dirichletMaterials are never enriched.
+     * Since the enrichment is defined element by element, the buffer actually
+     * obtained is bufferThickness rounded up to whole global elements: it is
+     * returned in effectiveBuffer (minimum distance from the support of the
+     * enrichment to the interface; NaN when nothing is enriched).
+     * bufferThickness <= 0 enriches every candidate connect (same as
+     * SelectEnrichedConnects with nLayers <= 0).
+     *
+     * The interface elements are taken as straight segments between their two
+     * corner nodes. Works on the global DISPLACEMENT mesh (isoparametric
+     * elements). Returns the number of selected connects.
+    */
+    int SelectEnrichedConnectsBuffer(CompMesh *dispMeshG, int overlappingRegion,
+                                     const std::set<int> &dirichletMaterials,
+                                     CompMesh *cmeshL, int interfaceMaterial,
+                                     REAL bufferThickness,
+                                     std::map<int,int> &enrichedConnects,
+                                     REAL &effectiveBuffer);
+
+    void CreateEnrichedModel(CompMesh *cmeshG, CompMesh *cmeshL,
                             std::map<int,int> &globalElementCorrespondence, 
                             std::map<int, MatrixDouble> &globalNodeCorrespondence,
                             std::map<int,int> &enrichedConnects,

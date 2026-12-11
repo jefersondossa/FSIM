@@ -95,8 +95,13 @@ void GlobalLocalEnrichment::ComputeStiffness(int &index, IntPointData &localdata
 
 void GlobalLocalEnrichment::ComputeResidual(int &index, IntPointData &localdata, IntPointData &globaldata, VecDouble &Rhs){
    
-    //Only contribute stiffness if we are in a 2D element
-    if (globaldata.fA0.rows() == 2) return;
+    // fForceFunction is the body force in the domain (2D) enriched elements, on the
+    // standard and on the enriched DOFs, and the traction in the boundary (1D)
+    // enriched elements (local Neumann boundary overlapping a global one), on the
+    // enriched DOFs only: the standard part is integrated by the global Neumann
+    // boundary elements.
+    const bool isDomain = (globaldata.fA0.rows() == 2);
+    if (!fForceFunction) return;
 
     int nphi = globaldata.fPhi.size();
     REAL WJ = localdata.fWeight * localdata.fJacA0;
@@ -148,6 +153,12 @@ void GlobalLocalEnrichment::ComputeResidual(int &index, IntPointData &localdata,
     for (int i = nphi; i--; ){
         REAL shapeFi = globaldata.fPhi[i];
         //External force
+        if (isDomain){
+            // Standard DOFs
+            Rhs[2*i]   += forcingF[0] * shapeFi * WJ;
+            Rhs[2*i+1] += forcingF[1] * shapeFi * WJ;
+        }
+        // Enriched DOFs (shape function phi_i * u_L)
         REAL Fx = forcingF[0] * uXInterp * shapeFi; 
         REAL Fy = forcingF[1] * uYInterp * shapeFi;
         Rhs[2*nphi + 2*i] += Fx * WJ;
