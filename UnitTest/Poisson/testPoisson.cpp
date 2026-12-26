@@ -1,0 +1,296 @@
+#include <fstream>
+#include "EigenSpMatrix.h"
+#include <LinearAnalysis.h>
+#include <GmshTools.h>
+#include <VTUGenerator.h>
+#include <L2Projection.h>
+#include <Poisson.h>
+#include <memory>
+#include <catch2/catch.hpp>
+#define fTolerance 1.e-10
+#define CATCH_CONFIG_MAIN
+using namespace Catch::literals;
+
+auto forcing = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    force[0] = std::sin(M_PI*x/1);
+};
+
+auto exactSol = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    u[0] = std::sin(M_PI*x/1)/ (M_PI * M_PI);
+    gradU(0,0) = std::cos(M_PI*x/1)*1/(M_PI);
+};
+
+auto forcing1 = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    force[0] = 0;
+};
+
+auto exactSol1 = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    u[0] = x;
+    gradU(0,0) = 1.;
+};
+
+auto forcing2 = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    force[0] = -1.;
+};
+
+auto exactSol2 = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    u[0] = (x*x-x)/2.;
+    gradU(0,0) = (x-0.5);
+};
+
+auto forcing3 = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    force[0] = x;
+};
+
+auto exactSol3 = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    u[0] = ((-x*x*x/6.)+(x/6.));
+    gradU(0,0) = (1./6.*(1-3*x*x));
+};
+
+auto forcing4 = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    force[0] = x*x;
+};
+
+auto exactSol4 = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
+    u[0] = (x-x*x*x*x)/12.;
+    gradU(0,0) = (1-4.*x*x*x)/12.;
+};
+
+void SolveProblemHarmonic(GeoMesh *gmesh){
+    CompMesh* cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
+    cmesh->Dimension() = 1;
+
+    Poisson * mat = new Poisson(6,1,1);
+    mat->SetForcingFunction(forcing);
+    mat->SetExactSolution(exactSol);
+    cmesh->InsertMaterial(mat);
+
+    //BC
+    MatrixDouble val1(1,1);
+    val1.setZero();
+    VecDouble val2(1);
+    val2.setZero();
+    
+    //Apoio fixo
+    L2Projection * matbc1 = new L2Projection(3,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    //Apoio fixo
+    L2Projection * matbc2 = new L2Projection(4,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    cmesh->InsertMaterial(matbc1);
+    cmesh->InsertMaterial(matbc2);
+ 
+    cmesh->AutoBuild();
+    cmesh->Print("cmesh.txt");
+
+    LinearAnalysis an(cmesh,SolverType::ELDLt);
+   
+    std::vector<std::string> ScalarNames, VectorNames;
+    ScalarNames = {"Solution","ExactSolution"};
+    VectorNames = {"Derivative"};
+    an.Run();
+
+    //Put a check criterion here.
+
+    VTUGenerator::PrintResults(cmesh,"resultPoisson",ScalarNames,VectorNames); 
+
+    VecDouble errors(3);
+    an.PostProcessError(errors);
+};
+
+void SolveProblem(GeoMesh *gmesh, int order){
+    CompMesh* cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
+    cmesh->Dimension() = 1;
+
+    Poisson * mat = new Poisson(6,1,1);
+    switch (order)
+    {
+    case 1:
+        mat->SetForcingFunction(forcing1);
+        mat->SetExactSolution(exactSol1);
+        break;
+
+    case 2:
+        mat->SetForcingFunction(forcing2);
+        mat->SetExactSolution(exactSol2);
+        break;
+
+    case 3:
+        mat->SetForcingFunction(forcing3);
+        mat->SetExactSolution(exactSol3);
+        break;
+    
+    default:
+        std::cout<<"Order not implemented\n";
+        break;
+    }
+    cmesh->InsertMaterial(mat);
+
+    //BC
+    MatrixDouble val1(1,1);
+    val1.setZero();
+    VecDouble val2(1);
+    val2.setZero();
+    
+    //Apoio fixo
+    L2Projection * matbc1 = new L2Projection(3,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    //Apoio fixo
+    if (order == 1){
+        val2[0]=1;
+    }
+    L2Projection * matbc2 = new L2Projection(4,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    cmesh->InsertMaterial(matbc1);
+    cmesh->InsertMaterial(matbc2);
+ 
+    cmesh->AutoBuild();
+    cmesh->Print("cmesh.txt");
+
+    LinearAnalysis an(cmesh,SolverType::ELDLt);
+   
+    std::vector<std::string> ScalarNames, VectorNames;
+    ScalarNames = {"Solution","ExactSolution"};
+    VectorNames = {"Derivative"};
+    an.Run();
+
+    // VTUGenerator::PrintResults(cmesh,"resultPoisson",ScalarNames,VectorNames); 
+
+    VecDouble errors(3);
+    an.PostProcessError(errors);
+    REQUIRE(errors[0]<fTolerance);
+    REQUIRE(errors[1]<fTolerance);
+    REQUIRE(errors[2]<fTolerance);
+};
+
+void SolveProblemHierarquic(GeoMesh *gmesh, int order){
+    CompMesh* cmesh = new CompMesh(gmesh,ApproxType::EHierarquic);
+    cmesh->Dimension() = 1;
+    cmesh->SetDefaultOrder(order);
+
+    Poisson * mat = new Poisson(6,1,1);
+    switch (order)
+    {
+    case 1:
+        mat->SetForcingFunction(forcing1);
+        mat->SetExactSolution(exactSol1);
+        break;
+
+    case 2:
+        mat->SetForcingFunction(forcing2);
+        mat->SetExactSolution(exactSol2);
+        break;
+
+    case 3:
+        mat->SetForcingFunction(forcing3);
+        mat->SetExactSolution(exactSol3);
+        break;
+
+    case 4:
+        mat->SetForcingFunction(forcing4);
+        mat->SetExactSolution(exactSol4);
+        break;
+    
+    default:
+        std::cout<<"Order not implemented\n";
+        PanicButton();
+        break;
+    }
+
+    cmesh->InsertMaterial(mat);
+
+    //BC
+    MatrixDouble val1(1,1);
+    val1.setZero();
+    VecDouble val2(1);
+    val2.setZero();
+    
+    //Apoio fixo
+    L2Projection * matbc1 = new L2Projection(3,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    //Apoio fixo
+    if (order == 1){
+        val2[0]=1;
+    }
+    L2Projection * matbc2 = new L2Projection(4,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    cmesh->InsertMaterial(matbc1);
+    cmesh->InsertMaterial(matbc2);
+ 
+    cmesh->AutoBuild();
+    cmesh->Print("cmesh.txt");
+
+    LinearAnalysis an(cmesh,SolverType::ELDLt);
+   
+    std::vector<std::string> ScalarNames, VectorNames;
+    ScalarNames = {"Solution","ExactSolution"};
+    VectorNames = {"Derivative"};
+    an.Run();
+
+    //Put a check criterion here.
+
+    // VTUGenerator::PrintResults(cmesh,"resultPoisson",ScalarNames,VectorNames); 
+
+    VecDouble errors(3);
+    an.PostProcessError(errors);
+    REQUIRE(errors[0]<fTolerance);
+    REQUIRE(errors[1]<fTolerance);
+    REQUIRE(errors[2]<fTolerance);
+};
+
+TEST_CASE("Poisson_test","[Poisson]")
+{
+    SECTION("Check Isoparametric 1D"){
+        //Geometric Mesh
+        GeoMesh * gmesh1 = new GeoMesh();
+        GmshTools::Read(*gmesh1,"../../../UnitTest/Poisson/poisson1d-1.msh");
+        //gmesh1->Print("gmesh.txt");
+
+        SolveProblem(gmesh1, 1);
+
+        //Geometric Mesh
+        GeoMesh * gmesh2 = new GeoMesh();
+        GmshTools::Read(*gmesh2,"../../../UnitTest/Poisson/poisson1d-2.msh");
+        //gmesh1->Print("gmesh.txt");
+
+        SolveProblem(gmesh2, 2);
+
+        //Geometric Mesh
+        GeoMesh * gmesh3 = new GeoMesh();
+        GmshTools::Read(*gmesh3,"../../../UnitTest/Poisson/poisson1d-3.msh");
+        //gmesh1->Print("gmesh.txt");
+
+        SolveProblem(gmesh3, 3);
+    }
+
+    SECTION("Check Hierarquic 1D"){
+        //Geometric Mesh
+        GeoMesh * gmesh1 = new GeoMesh();
+        GmshTools::Read(*gmesh1,"../../../UnitTest/Poisson/poisson1d-1.msh");
+        //gmesh1->Print("gmesh.txt");
+
+        for (int iorder = 1; iorder < 5; iorder++){
+            SolveProblemHierarquic(gmesh1, iorder);    
+        }
+    }
+}
