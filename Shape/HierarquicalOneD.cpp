@@ -1,4 +1,5 @@
 #include "HierarquicalOneD.h"
+#include "HierarquicalTools.h"
 
 const int HierarquicalOneD::Dimension;
 const int HierarquicalOneD::NCornerNodes;
@@ -65,6 +66,12 @@ int HierarquicalOneD::NShapeFunctions(int side, int order){
 
 
 void HierarquicalOneD::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders) {
+    VecInt ids(2);
+    ids << 0, 1;
+    Shape(xi, phi, dphi, orders, ids);
+}
+
+void HierarquicalOneD::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders, const VecInt &ids) {
     if(orders[0]==0 && orders[1]==0 && orders[2]==0) {
         phi[0] = 1.0;
         dphi.setZero();
@@ -77,16 +84,16 @@ void HierarquicalOneD::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, 
     dphi(0,0) = -0.5;
     dphi(0,1) =  0.5;
 
+    // Bubbles b_k(s), with s running from the corner with the smaller global index
     if (orders[2] >= 2) {
-        MatrixDouble phih(orders[2]+1,1);
-        MatrixDouble dphih(1,orders[2]+1);
-        Legendre(xi[0],orders[2],phih,dphih);
-        for(int i=2;i<=orders[2];i++) {
-            phi[i] = phih(i,0)-phih(i-2,0);
-            dphi(0,i) = dphih(0,i)-dphih(0,i-2);
+        const REAL sign = ids[0] < ids[1] ? 1. : -1.;
+        VecDouble b, db;
+        Hierarquical::Bubbles(sign*xi[0], orders[2], b, db);
+        for(int k=2; k<=orders[2]; k++) {
+            phi[k] = b[k];
+            dphi(0,k) = sign*db[k];
         }
     }
-
 }
 
 void HierarquicalOneD::ShapeHessian(VecDouble &xi, std::vector<MatrixDouble > &ddphi) {

@@ -1,5 +1,6 @@
 #include "HierarquicalQuad.h"
 #include "HierarquicalOneD.h"
+#include "HierarquicalTools.h"
 
 const int HierarquicalQuad::Dimension;
 const int HierarquicalQuad::NCornerNodes;
@@ -53,6 +54,12 @@ int HierarquicalQuad::NShapeFunctions(int side, int order){
 
 
 void HierarquicalQuad::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders) {
+    VecInt ids(4);
+    ids << 0, 1, 2, 3;
+    Shape(xi, phi, dphi, orders, ids);
+}
+
+void HierarquicalQuad::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders, const VecInt &ids) {
     
     int minorder = orders.minCoeff();
     int maxorder = orders.maxCoeff();
@@ -64,79 +71,61 @@ void HierarquicalQuad::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, 
         return;
     }
 
-    phi[0] = 0.25 * (1 - xi[0])*(1 - xi[1]);
-    phi[1] = 0.25 * (1 + xi[0])*(1 - xi[1]);
-    phi[2] = 0.25 * (1 + xi[0])*(1 + xi[1]);
-    phi[3] = 0.25 * (1 - xi[0])*(1 + xi[1]);
+    // Reference coordinates of the corners
+    static const REAL c[4][2] = {{-1.,-1.},{1.,-1.},{1.,1.},{-1.,1.}};
 
-    dphi(0,0) = -0.25 * (1. - xi[1]);
-    dphi(1,0) = -0.25 * (1. - xi[0]);
-    dphi(0,1) =  0.25 * (1. - xi[1]);
-    dphi(1,1) = -0.25 * (1. + xi[0]);
-    dphi(0,2) =  0.25 * (1. + xi[1]);
-    dphi(1,2) =  0.25 * (1. + xi[0]);
-    dphi(0,3) = -0.25 * (1. + xi[1]);
-    dphi(1,3) =  0.25 * (1. - xi[0]);
-
+    for (int i = 0; i < 4; i++){
+        const REAL lx = 0.5*(1. + c[i][0]*xi[0]), ly = 0.5*(1. + c[i][1]*xi[1]);
+        phi[i] = lx*ly;
+        dphi(0,i) = 0.5*c[i][0]*ly;
+        dphi(1,i) = 0.5*c[i][1]*lx;
+    }
     if (maxorder == 1) return;
 
-    // 1D hierarchical functions: [0] = (1-s)/2, [1] = (1+s)/2, [k] = P_k(s)-P_{k-2}(s), k >= 2.
-    // Each edge function is the 1D bubble in the local edge parameter s, which runs from node
-    // SideNodeLocIndex(side,0) to node SideNodeLocIndex(side,1), times the linear blend that is
-    // one on the edge. Its trace is then the bubble of the 1D hierarchical element.
-    // Edges 6 (node 2 -> 3) and 7 (node 3 -> 0) run against xi and eta: s = -xi, s = -eta.
-    VecInt order1D(3);
-    order1D[0] = order1D[1] = 1;
-    order1D[2] = maxorder;
-    
-    int nshape1d = HierarquicalOneD::NShapeFunctions(order1D);
-    VecDouble phiX(nshape1d), phiY(nshape1d), phiXr(nshape1d), phiYr(nshape1d);
-    MatrixDouble dphiX(1,nshape1d), dphiY(1,nshape1d), dphiXr(1,nshape1d), dphiYr(1,nshape1d);
-    VecDouble s(1);
-    s[0] =  xi[0]; HierarquicalOneD::Shape(s, phiX,  dphiX,  order1D);
-    s[0] =  xi[1]; HierarquicalOneD::Shape(s, phiY,  dphiY,  order1D);
-    s[0] = -xi[0]; HierarquicalOneD::Shape(s, phiXr, dphiXr, order1D);
-    s[0] = -xi[1]; HierarquicalOneD::Shape(s, phiYr, dphiYr, order1D);
-
+    VecDouble b, db, bt, dbt;
     int count = 4;
-    // Side 4: node 0 -> node 1 (eta = -1), s = xi
-    for(int j=0; j < NShapeFunctions(4,orders[4]); j++) {
-        phi[count] = phiX[2+j]*phiY[0];
-        dphi(0,count) = dphiX(0,2+j)*phiY[0];
-        dphi(1,count) = phiX[2+j]*dphiY(0,0);
-        count++;
-    }
-    // Side 5: node 1 -> node 2 (xi = 1), s = eta
-    for(int j=0; j < NShapeFunctions(5,orders[5]); j++) {
-        phi[count] = phiX[1]*phiY[2+j];
-        dphi(0,count) = dphiX(0,1)*phiY[2+j];
-        dphi(1,count) = phiX[1]*dphiY(0,2+j);
-        count++;
-    }
-    // Side 6: node 2 -> node 3 (eta = 1), s = -xi
-    for(int j=0; j < NShapeFunctions(6,orders[6]); j++) {
-        phi[count] = phiXr[2+j]*phiY[1];
-        dphi(0,count) = -dphiXr(0,2+j)*phiY[1];
-        dphi(1,count) = phiXr[2+j]*dphiY(0,1);
-        count++;
-    }
-    // Side 7: node 3 -> node 0 (xi = -1), s = -eta
-    for(int j=0; j < NShapeFunctions(7,orders[7]); j++) {
-        phi[count] = phiX[0]*phiYr[2+j];
-        dphi(0,count) = dphiX(0,0)*phiYr[2+j];
-        dphi(1,count) = -phiX[0]*dphiYr(0,2+j);
-        count++;
-    }
-    // Side 8: interior, tensor product of the bubbles (full Q_p space)
-    int nbubbles = HierarquicalOneD::NShapeFunctions(2,orders[8]);
-    for(int j=0; j < nbubbles; j++) {
-        for(int k=0; k < nbubbles; k++) {
-            phi[count] = phiX[2+j]*phiY[2+k];
-            dphi(0,count) = dphiX(0,2+j)*phiY[2+k];
-            dphi(1,count) = phiX[2+j]*dphiY(0,2+k);
+
+    // Edges 4..7 (corners side-4 -> side-3): phi = b_k(s) * (linear blend equal to one on the edge),
+    // s running from the corner with the smaller global index
+    for (int side = 4; side < 8; side++){
+        const int nedge = NShapeFunctions(side, orders[side]);
+        if (nedge == 0) continue;
+        int lo, hi;
+        Hierarquical::OrientEdge(SideNodeLocIndex(side,0), SideNodeLocIndex(side,1), ids, lo, hi);
+        const int d = (c[lo][0] != c[hi][0]) ? 0 : 1; // edge direction
+        const int o = 1 - d;                           // other direction
+        const REAL s = c[hi][d]*xi[d];
+        const REAL L = 0.5*(1. + c[lo][o]*xi[o]);
+        Hierarquical::Bubbles(s, nedge+1, b, db);
+        for (int k = 2; k <= nedge+1; k++){
+            phi[count] = b[k]*L;
+            dphi(d,count) = db[k]*c[hi][d]*L;
+            dphi(o,count) = b[k]*0.5*c[lo][o];
             count++;
         }
-    }    
+    }
+
+    // Interior (side 8): b_i(s) b_j(t), i,j = 2..p, with the face axes of OrientQuad
+    const int p = orders[8];
+    if (p >= 2){
+        const std::array<int,3> f = Hierarquical::OrientQuad({0,1,2,3}, ids);
+        REAL gs[2], gt[2];
+        for (int k = 0; k < 2; k++){
+            gs[k] = 0.5*(c[f[1]][k] - c[f[0]][k]);
+            gt[k] = 0.5*(c[f[2]][k] - c[f[0]][k]);
+        }
+        const REAL s = gs[0]*xi[0] + gs[1]*xi[1];
+        const REAL t = gt[0]*xi[0] + gt[1]*xi[1];
+        Hierarquical::Bubbles(s, p, b, db);
+        Hierarquical::Bubbles(t, p, bt, dbt);
+        for (int i = 2; i <= p; i++){
+            for (int j = 2; j <= p; j++){
+                phi[count] = b[i]*bt[j];
+                for (int k = 0; k < 2; k++) dphi(k,count) = db[i]*gs[k]*bt[j] + b[i]*dbt[j]*gt[k];
+                count++;
+            }
+        }
+    }
 }
 
 void HierarquicalQuad::ShapeHessian(VecDouble &xi, std::vector<MatrixDouble > &ddphi) {

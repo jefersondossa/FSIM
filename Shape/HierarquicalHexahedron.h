@@ -1,0 +1,53 @@
+#ifndef HierarquicalHexahedron_H
+#define HierarquicalHexahedron_H
+
+#include "DataTypes.h"
+#include "IntRuleHexahedron.h"
+
+/// Hierarchical shape functions of any order on a linear hexahedron.
+/// Sides: corners, edges, faces and the interior. The edge and face functions are oriented
+/// with the global indices of the corners (see HierarquicalTools.h), so they match the
+/// functions of the neighbouring elements and of the boundary (face) elements.
+class HierarquicalHexahedron{
+public:
+    // Type definition of local integration rule
+    typedef IntRuleHexahedron LocIntRule;
+
+    // Element dimension
+    const static int Dimension = 3;
+
+    // Number of corner (vertex) nodes
+    const static int NCornerNodes = 8;
+    const static int NEdges = 12;
+    const static int NFaces = 6;
+    const static int NVolumes = 1;
+
+    const static int NSides = 27;
+
+    const static ElementType ElType = ElementType::EHexahedron;
+
+    // Edge and face functions are oriented with the global indices of the corners
+    static constexpr bool UsesGlobalNodeIds = true;
+
+    // Number of nodes associated with a side
+    static int NSideNodes(int side);
+    
+    // Local node index of a node associated with a side
+    static int SideNodeLocIndex(int side, int node);
+
+    // Returns the number of shape functions associated with a side
+    static int NShapeFunctions(int side, int order);
+    static int NShapeFunctions(int order){return (order+1)*(order+1)*(order+1);};
+    
+    // Returns the total number of shape functions
+    static int NShapeFunctions(VecInt &orders);
+
+    /// Shape function values and derivatives with the local numbering of the corners
+    static void Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders);
+    /// Same, with the global indices of the corners (size NCornerNodes) orienting edges and faces
+    static void Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders, const VecInt &ids);
+    
+    static void ShapeHessian(VecDouble &xi, std::vector<MatrixDouble > &ddphi);  
+};
+
+#endif

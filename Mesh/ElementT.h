@@ -100,6 +100,7 @@ public:
     int NSides() override {return compshape::NSides;}
     int NSideNodes(int iside) override {return compshape::NSideNodes(iside);}
     int SideNodeLocIndex(int side, int node) override {return compshape::SideNodeLocIndex(side, node);}
+    int NSideShapeFunctions(int side, int order) override {return compshape::NShapeFunctions(side, order);}
 
     void setIntegPointWeightFunction() override;
 

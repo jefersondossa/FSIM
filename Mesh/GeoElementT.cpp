@@ -439,6 +439,7 @@ void GeoElementT<geoshape>::setIntersectionParameters(VecDouble &x, VecDouble &X
 #include "ShapeTriangleQua.h"
 #include "ShapeTriangleCub.h"
 #include "ShapeHexahedron.h"
+#include "ShapeHexahedronQua.h"
 
 template class GeoElementT<ShapePoint>;
 template class GeoElementT<ShapeOneDLin>;
@@ -453,3 +454,4 @@ template class GeoElementT<ShapeTriangleLin>;
 template class GeoElementT<ShapeTriangleQua>;
 template class GeoElementT<ShapeTriangleCub>;
 template class GeoElementT<ShapeHexahedron>;
+template class GeoElementT<ShapeHexahedronQua>;

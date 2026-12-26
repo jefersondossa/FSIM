@@ -1,5 +1,5 @@
 #include "ElementT.h"
-#include "HierarquicalEdgeOrientation.h"
+#include "HierarquicalOrientation.h"
 #include "PositionalTruss.h"
 #include "ElasticityPositional2D.h"
 #include "L2Projection.h"
@@ -7,13 +7,17 @@
 
 
 namespace {
-/// Shape functions of the element; the edge functions of hierarchical spaces are
-/// oriented with the global edge direction so that neighbouring elements match.
+/// Shape functions of the element. Hierarchical spaces receive the global indices of the
+/// corners, which orient their edge and face functions so that neighbouring elements match.
 template<class compshape>
 void ComputeShapeFunctions(GeoElement *gel, VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt &orders){
-    compshape::Shape(xi,phi,dphi,orders);
-    if constexpr (HasHierarquicEdges<compshape>::value){
-        OrientHierarquicEdges<compshape>(gel->getGeometricNodes(),orders,phi,dphi);
+    if constexpr (HasGlobalOrientation<compshape>::value){
+        const VecInt &nodes = gel->getGeometricNodes();
+        thread_local VecInt ids;
+        ids = nodes.head(compshape::NCornerNodes);
+        compshape::Shape(xi,phi,dphi,orders,ids);
+    } else {
+        compshape::Shape(xi,phi,dphi,orders);
     }
 }
 } // namespace
@@ -543,30 +547,29 @@ void ElementT<compshape>::interpolateSolDerivatives() {
         }
         return;
     } else {
+        // Element coefficients, one column per shape function. A connect stores its DOFs
+        // shape-major (ishape*nstate + istate), so its block of columns is a direct copy.
+        const int nstate = fMesh->NState();
+        const int nphi = fIntegData.fDPhiX0.cols();
+        thread_local MatrixDouble U, Uprev;
+        U.resize(nstate,nphi);
+        if (flag) Uprev.resize(nstate,nphi);
         int count = 0;
         for (int iside = 0; iside < compshape::NSides; iside++){
-            int nshape = compshape::NShapeFunctions(iside,this->fMesh->GetDefaultOrder());
+            const int nshape = compshape::NShapeFunctions(iside,this->fMesh->GetDefaultOrder());
             if (nshape == 0) continue;
-            int nstate = fMesh->NState();
-
-            for (int ishape = 0; ishape < nshape; ishape++){
-                for (int j = 0; j < compshape::Dimension; j++ ){
-                    for (int k = 0; k < nstate; k++ ){
-                        fIntegData.fDSolDx(k,j) += fConnect[iside] -> GetSolution(k,ishape) *fIntegData.fDPhiX0(j,count);
-
-                        if (flag) fIntegData.fDSolDxPrev(k,j) += fConnect[iside] -> GetPreviousSolution(k,ishape) * fIntegData.fDPhiX0(j,count);
-
-                        if (fIntegData.fNeedsDSolDAdim) fIntegData.fDSolDAdim(k,j) += fConnect[iside] -> GetSolution(k,ishape) * fIntegData.fDPhi(j,count);
-#ifdef DEBUG_BUILD
-                        if (std::isnan(fIntegData.fDSolDx(k,j))){
-                            PanicButton();
-                        }
-#endif
-                    } 
-                }
-                count++;
-            }
+            U.middleCols(count,nshape) = Eigen::Map<const MatrixDouble>(fConnect[iside]->Solution().data(),nstate,nshape);
+            if (flag) Uprev.middleCols(count,nshape) = Eigen::Map<const MatrixDouble>(fConnect[iside]->PrevSolution().data(),nstate,nshape);
+            count += nshape;
         }
+
+        const int DIM = compshape::Dimension;
+        fIntegData.fDSolDx.topLeftCorner(nstate,DIM).noalias() = U * fIntegData.fDPhiX0.transpose();
+        if (flag) fIntegData.fDSolDxPrev.topLeftCorner(nstate,DIM).noalias() = Uprev * fIntegData.fDPhiX0.transpose();
+        if (fIntegData.fNeedsDSolDAdim) fIntegData.fDSolDAdim.topLeftCorner(nstate,DIM).noalias() = U * fIntegData.fDPhi.transpose();
+#ifdef DEBUG_BUILD
+        if (fIntegData.fDSolDx.hasNaN()) PanicButton();
+#endif
     }
 
 //     for (int i = compshape::NShapeFunctions(this->fMesh->GetDefaultOrder()); i--; ){
@@ -1053,6 +1056,9 @@ void ElementT<compshape>::Integrate(std::vector<std::string> &varNames, std::map
 #include "HierarquicalQuad.h"
 #include "HierarquicalTriangle.h"
 #include "IncompleteQuad.h"
+#include "HierarquicalTetrahedron.h"
+#include "HierarquicalHexahedron.h"
+#include "ShapeHexahedronQua.h"
 
 template class ElementT<ShapePoint>;
 template class ElementT<ShapeOneDLin>;
@@ -1067,6 +1073,9 @@ template class ElementT<ShapeQuadrilateralLin>;
 template class ElementT<ShapeQuadrilateralQua>;
 template class ElementT<HierarquicalQuad>;
 template class ElementT<IncompleteQuad>;
+template class ElementT<HierarquicalTetrahedron>;
+template class ElementT<HierarquicalHexahedron>;
+template class ElementT<ShapeHexahedronQua>;
 template class ElementT<ShapeTetrahedronLin>;
 template class ElementT<ShapeTetrahedronQua>;
 template class ElementT<ShapeTetrahedronCub>;

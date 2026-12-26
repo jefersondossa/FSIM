@@ -160,6 +160,9 @@ void ElementTransient<compshape>::ComputeElContribution(std::vector<MatrixDouble
 #include "HierarquicalQuad.h"
 #include "HierarquicalTriangle.h"
 #include "IncompleteQuad.h"
+#include "HierarquicalTetrahedron.h"
+#include "HierarquicalHexahedron.h"
+#include "ShapeHexahedronQua.h"
 
 template class ElementTransient<ShapePoint>;
 template class ElementTransient<ShapeOneDLin>;
@@ -178,3 +181,6 @@ template class ElementTransient<ShapeTetrahedronLin>;
 template class ElementTransient<ShapeTetrahedronQua>;
 template class ElementTransient<ShapeTetrahedronCub>;
 template class ElementTransient<ShapeHexahedron>;
+template class ElementTransient<ShapeHexahedronQua>;
+template class ElementTransient<HierarquicalTetrahedron>;
+template class ElementTransient<HierarquicalHexahedron>;

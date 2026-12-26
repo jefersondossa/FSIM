@@ -1,5 +1,6 @@
 #include "HierarquicalTriangle.h"
 #include "HierarquicalOneD.h"
+#include "HierarquicalTools.h"
 
 const int HierarquicalTriangle::Dimension;
 const int HierarquicalTriangle::NCornerNodes;
@@ -50,23 +51,13 @@ int HierarquicalTriangle::NShapeFunctions(int side, int order){
 }
 
 
-namespace {
-/// Legendre polynomials P_n(x) and their first and second derivatives, n = 0..num
-void LegendreD2(REAL x, int num, VecDouble &P, VecDouble &dP, VecDouble &d2P){
-    P.setZero(num+1); dP.setZero(num+1); d2P.setZero(num+1);
-    P[0] = 1.;
-    if (num == 0) return;
-    P[1] = x;
-    dP[1] = 1.;
-    for (int n = 2; n <= num; n++){
-        P[n]   = ((2.*n-1.)*x*P[n-1] - (n-1.)*P[n-2])/n;
-        dP[n]  = dP[n-2]  + (2.*n-1.)*P[n-1];
-        d2P[n] = d2P[n-2] + (2.*n-1.)*dP[n-1];
-    }
-}
-} // namespace
-
 void HierarquicalTriangle::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders) {
+    VecInt ids(3);
+    ids << 0, 1, 2;
+    Shape(xi, phi, dphi, orders, ids);
+}
+
+void HierarquicalTriangle::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders, const VecInt &ids) {
     int minorder = orders.minCoeff();
     int maxorder = orders.maxCoeff();
     if(minorder < 0) PanicButton();
@@ -79,7 +70,7 @@ void HierarquicalTriangle::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dp
     
     // Barycentric coordinates: node 0 -> lambda0, node 1 -> lambda1 = xi, node 2 -> lambda2 = eta
     const REAL lambda[3] = {1. - xi[0] - xi[1], xi[0], xi[1]};
-    const REAL dlambda[3][2] = {{-1.,-1.},{1.,0.},{0.,1.}};
+    static const REAL dlambda[3][2] = {{-1.,-1.},{1.,0.},{0.,1.}};
 
     for (int i = 0; i < 3; i++){
         phi[i] = lambda[i];
@@ -88,61 +79,53 @@ void HierarquicalTriangle::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dp
     }
     if (maxorder == 1) return;
 
-    VecDouble P, dP, d2P;
+    VecDouble P, dP, d2P, Q, dQ, d2Q;
     int count = 3;
 
-    // Edges 3: node 0 -> 1, 4: node 1 -> 2, 5: node 2 -> 0.
-    // phi_k = la*lb*psi_k(s), s = lb - la in [-1,1] runs from node a to node b, with
-    // psi_k(s) = -4(2k-1)/(k(k-1)) P'_{k-1}(s), so that on the edge (la + lb = 1)
-    //   phi_k = (1-s^2)/4 psi_k(s) = P_k(s) - P_{k-2}(s),
-    // the bubble of the 1D hierarchical element. phi_k vanishes on the other two edges.
+    // Edges 3: 0-1, 4: 1-2, 5: 2-0. With lo/hi the corners of smaller/larger global index,
+    // phi_k = l_lo*l_hi*psi_k(l_hi - l_lo); on the edge it equals the 1D bubble b_k(s),
+    // s running from lo to hi, and it vanishes on the other two edges.
     for (int side = 3; side < 6; side++){
         const int nedge = NShapeFunctions(side, orders[side]);
         if (nedge == 0) continue;
-        const int a = SideNodeLocIndex(side,0);
-        const int b = SideNodeLocIndex(side,1);
+        int a, b;
+        Hierarquical::OrientEdge(SideNodeLocIndex(side,0), SideNodeLocIndex(side,1), ids, a, b);
         const REAL sv = lambda[b] - lambda[a];
-        const REAL ds[2] = {dlambda[b][0]-dlambda[a][0], dlambda[b][1]-dlambda[a][1]};
         const REAL blend = lambda[a]*lambda[b];
-        REAL dblend[2];
-        for (int d = 0; d < 2; d++) dblend[d] = dlambda[a][d]*lambda[b] + lambda[a]*dlambda[b][d];
-
-        LegendreD2(sv, nedge, P, dP, d2P); // degrees up to k-1 = nedge
-        for (int j = 0; j < nedge; j++){
-            const int k = j + 2;
-            const REAL c = -4.*(2.*k-1.)/(k*(k-1.));
-            const REAL psi = c*dP[k-1];
-            const REAL dpsi = c*d2P[k-1];
-            phi[count] = blend*psi;
-            for (int d = 0; d < 2; d++) dphi(d,count) = dblend[d]*psi + blend*dpsi*ds[d];
+        VecDouble psi, dpsi;
+        Hierarquical::EdgeKernels(sv, nedge+1, psi, dpsi);
+        for (int k = 2; k <= nedge+1; k++){
+            phi[count] = blend*psi[k];
+            for (int d = 0; d < 2; d++){
+                const REAL dblend = dlambda[a][d]*lambda[b] + lambda[a]*dlambda[b][d];
+                dphi(d,count) = dblend*psi[k] + blend*dpsi[k]*(dlambda[b][d] - dlambda[a][d]);
+            }
             count++;
         }
     }
 
-    // Interior (side 6), order p >= 3: phi = l0*l1*l2 * P_i(l1-l0) * P_j(2*l2-1), i+j <= p-3,
-    // ordered by the degree i+j so that the space is hierarchical.
+    // Interior (side 6), p >= 3: with the corners sorted by global index (a,b,c),
+    // phi = la*lb*lc * P_i(lb-la) * P_j(2*lc-1), i+j <= p-3, ordered by degree i+j
     const int p = orders[6];
     if (p >= 3){
-        const REAL B = lambda[0]*lambda[1]*lambda[2];
-        REAL dB[2];
+        const std::array<int,3> v = Hierarquical::OrientTriangle(0,1,2,ids);
+        const int a = v[0], b = v[1], c = v[2];
+        const REAL B = lambda[a]*lambda[b]*lambda[c];
+        REAL dB[2], du[2], dv[2];
         for (int d = 0; d < 2; d++){
-            dB[d] = dlambda[0][d]*lambda[1]*lambda[2] + lambda[0]*dlambda[1][d]*lambda[2]
-                  + lambda[0]*lambda[1]*dlambda[2][d];
+            dB[d] = dlambda[a][d]*lambda[b]*lambda[c] + lambda[a]*dlambda[b][d]*lambda[c]
+                  + lambda[a]*lambda[b]*dlambda[c][d];
+            du[d] = dlambda[b][d] - dlambda[a][d];
+            dv[d] = 2.*dlambda[c][d];
         }
-        const REAL u = lambda[1] - lambda[0];
-        const REAL du[2] = {dlambda[1][0]-dlambda[0][0], dlambda[1][1]-dlambda[0][1]};
-        const REAL v = 2.*lambda[2] - 1.;
-        const REAL dv[2] = {2.*dlambda[2][0], 2.*dlambda[2][1]};
-
-        VecDouble Pu, dPu, d2Pu, Pv, dPv, d2Pv;
-        LegendreD2(u, p-3, Pu, dPu, d2Pu);
-        LegendreD2(v, p-3, Pv, dPv, d2Pv);
+        Hierarquical::Legendre(lambda[b] - lambda[a], p-3, P, dP, d2P);
+        Hierarquical::Legendre(2.*lambda[c] - 1., p-3, Q, dQ, d2Q);
         for (int n = 0; n <= p-3; n++){
             for (int i = 0; i <= n; i++){
                 const int j = n - i;
-                phi[count] = B*Pu[i]*Pv[j];
+                phi[count] = B*P[i]*Q[j];
                 for (int d = 0; d < 2; d++){
-                    dphi(d,count) = dB[d]*Pu[i]*Pv[j] + B*dPu[i]*du[d]*Pv[j] + B*Pu[i]*dPv[j]*dv[d];
+                    dphi(d,count) = dB[d]*P[i]*Q[j] + B*dP[i]*du[d]*Q[j] + B*P[i]*dQ[j]*dv[d];
                 }
                 count++;
             }

@@ -19,9 +19,9 @@ public:
 
     const static ElementType ElType = ElementType::ETriangle;
 
-    // Edge shape functions are built in the local edge direction and must be
-    // oriented by OrientHierarquicEdges (see HierarquicalEdgeOrientation.h)
-    static constexpr bool HierarquicEdges = true;
+    // Edge and face functions are oriented with the global indices of the corners
+    // (see HierarquicalTools.h); ElementT calls the Shape overload that receives them
+    static constexpr bool UsesGlobalNodeIds = true;
 
     constexpr static int EdgePermutation[6][2] = {{0,1},{1,0},{1,2},{2,1},{2,0},{0,2}};
 
@@ -50,6 +50,9 @@ public:
     /// @param VecDouble Parametric coordinates 
     /// @param VecDouble Shape function values
     static void Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders);
+    /// Same, with the global indices of the corners (size NCornerNodes) orienting edges and faces;
+    /// the overload above uses the local numbering (ids = 0, 1, ...)
+    static void Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt orders, const VecInt &ids);
     
     /// Shapes the values of the shape funtion second derivatives    
     /// @param VecDouble Parametric coordinates 

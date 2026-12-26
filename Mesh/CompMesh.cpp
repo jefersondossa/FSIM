@@ -5,6 +5,9 @@
 #include "HierarquicalOneD.h"
 #include "HierarquicalQuad.h"
 #include "HierarquicalTriangle.h"
+#include "HierarquicalTetrahedron.h"
+#include "HierarquicalHexahedron.h"
+#include "ShapeHexahedronQua.h"
 #include "ElementT.h"
 #include "ElementWithMem.h"
 #include "ElementTransient.h"
@@ -271,14 +274,9 @@ void CompMesh::BuildHierarquicConnects(){
     } else {
         int nconnects = 0;
         fConnectVector.reserve(NElements());
-        std::map<int,int> node_to_connect;
-        std::map<std::vector<int>,int> edge_to_connect;
-        std::map<std::vector<int>,int> face_to_connect;
-        std::map<std::vector<int>,int> volume_to_connect;
-
-        int edgecount = 0;
-        int facecount = 0;
-        int volumecount = 0;
+        // Every side (corner, edge, face, interior) is identified by the sorted global indices of
+        // its nodes, so the elements (and boundary elements) that share it share the connect
+        std::map<std::vector<int>,int> side_to_connect;
         int seqnum = 0;
 
         for (auto el:fElementVector){
@@ -302,130 +300,30 @@ void CompMesh::BuildHierarquicConnects(){
             }
             
             VecInt &geoNodes = el->Reference()->getGeometricNodes();
-            int ncorner = el->Reference()->NCornerNodes();
-            int nedges = el->Reference()->NEdges();
-            int nfaces = el->Reference()->NFaces();
-            int nvolumes = el->Reference()->NVolumes();
             int nsides = el->NSides();
             VecInt connect(nsides);
-            connect.setZero(); 
+            for (int side = 0; side < nsides; side++){
+                const int nsidenodes = el->NSideNodes(side);
+                std::vector<int> key(nsidenodes);
+                for (int j = 0; j < nsidenodes; j++) key[j] = geoNodes[el->SideNodeLocIndex(side,j)];
+                std::sort(key.begin(), key.end());
 
-            //Start the connectivity with the corner nodes
-            for (int i = 0; i < ncorner; i++){
-                if (node_to_connect.find(geoNodes[i]) == node_to_connect.end()){
-                    fConnectVector.push_back(new Connect(fNState,1,1,nconnects,seqnum));
-                    seqnum += fNState; // Nodes have only 1 associated shape function
-                    node_to_connect[geoNodes[i]] = nconnects;
-                    connect[i] = node_to_connect[geoNodes[i]];
-                    nconnects++;
-                } else {
-                    connect[i] = node_to_connect[geoNodes[i]];
+                const int nshape = el->NSideShapeFunctions(side, fOrder);
+                auto it = side_to_connect.find(key);
+                if (it != side_to_connect.end()){
+                    // shared side: the elements must agree on its number of functions
+                    if (fConnectVector[it->second]->GetNShapeFunctions() != nshape) PanicButton();
+                    connect[side] = it->second;
+                    continue;
                 }
+                const int order = nsidenodes == 1 ? 1 : fOrder; // corners carry the linear functions
+                const int ef_seqnum = nshape == 0 ? -1 : seqnum;
+                fConnectVector.push_back(new Connect(fNState,nshape,order,nconnects,ef_seqnum));
+                seqnum += nshape * fNState;
+                side_to_connect[key] = nconnects;
+                connect[side] = nconnects;
+                nconnects++;
             }
-
-            //Create connects for the edges
-            for (int i = ncorner; i < ncorner + nedges; i++){
-                std::vector<int> sideNodes(2), sideNodesSorted(2);
-                for (int j = 0; j < 2; j++){
-                    sideNodes[j] = geoNodes[el->SideNodeLocIndex(i,j)];
-                }
-                sideNodesSorted[0] = sideNodes[1];
-                sideNodesSorted[1] = sideNodes[0];
-
-                //Varrer todos os elementos vizinhos e verificar se os dois nos participam
-                //do vetor geo nodes. Se sim, então há um connect comum para os dois.
-                // Caso contrário, criar um novo connect de aresta.
-                int numNeig=el->Reference()->getNumberOfNeighborElements(); 
-                for (int ineig = 0; ineig < numNeig; ineig++){
-                    auto neig = el->Reference()->getNeighborElement(ineig);
-                    if (!fElementVector[neig]) continue;
-                    if (fElementVector[neig]->Dimension() == 0) continue;
-
-                    VecInt &neigNodes = fElementVector[neig]->Reference()->getGeometricNodes();
-                    std::set<int> neighNodesVec(neigNodes.data(),neigNodes.data()+neigNodes.size());
-                    if (neighNodesVec.find(sideNodes[0])!= neighNodesVec.end() &&
-                        neighNodesVec.find(sideNodes[1])!= neighNodesVec.end()){
-                        //achou um elemento vizinho que tem os dois nos da aresta
-                        //verificar se ja existe um connect para essa aresta
-                        if (edge_to_connect.find(sideNodes) == edge_to_connect.end() &&
-                            edge_to_connect.find(sideNodesSorted) == edge_to_connect.end()){
-                            int nshape = HierarquicalOneD::NShapeFunctions(2,fOrder);
-                            int ef_seqnum = nshape == 0 ? -1 : seqnum;
-                            fConnectVector.push_back(new Connect(fNState,nshape,fOrder,nconnects,ef_seqnum));
-                            seqnum += nshape * fNState;
-                            edge_to_connect[sideNodes] = nconnects;
-                            edge_to_connect[sideNodesSorted] = nconnects;
-                            connect[i] = nconnects;
-                            nconnects++;
-                        } else {
-                            //ja existe um connect para essa aresta
-                            connect[i] = edge_to_connect[sideNodes];
-                        }
-                    }
-                }
-            }
-
-            //Create connects for the faces
-            for (int i=ncorner+nedges; i < ncorner+nedges+nfaces; i++){
-                int nsidenodes = el->NSideNodes(i);
-                std::vector<int> sideNodes(nsidenodes);
-                for (int j = 0; j < nsidenodes; j++){
-                    sideNodes[j] = geoNodes[j];
-                }
-
-                //Varrer todos os elementos vizinhos e verificar se os dois nos participam
-                //do vetor geo nodes. Se sim, então há um connect comum para os dois.
-                // Caso contrário, criar um novo connect de aresta.
-                int numNeig=el->Reference()->getNumberOfNeighborElements(); 
-                for (int ineig = 0; ineig < numNeig; ineig++){
-                    auto neig = el->Reference()->getNeighborElement(ineig);
-                    if (!fElementVector[neig]) continue;
-                    if (fElementVector[neig]->Dimension() == 0) continue;
-
-                    VecInt &neigNodes = fElementVector[neig]->Reference()->getGeometricNodes();
-                    std::set<int> neighNodesVec(neigNodes.data(),neigNodes.data()+neigNodes.size());
-
-                    bool allNodesFound = true;
-                    for (int j = 0; j < nsidenodes; j++){
-                        if (neighNodesVec.find(sideNodes[j]) == neighNodesVec.end()){
-                            allNodesFound = false;
-                            break;
-                        }
-                    }
-
-                    if (allNodesFound){
-                        //achou um elemento vizinho que tem os dois nos da aresta
-                        //verificar se ja existe um connect para essa aresta
-                        if (face_to_connect.find(sideNodes) == face_to_connect.end()){
-
-
-                            int nshape = 0;
-                            switch (el->Reference()->Type()){
-                                case ElementType::EQuadrilateral:
-                                    nshape = HierarquicalQuad::NShapeFunctions(i,fOrder);
-                                    break;
-                                case ElementType::ETriangle:
-                                    nshape = HierarquicalTriangle::NShapeFunctions(i,fOrder);
-                                    break;
-                                default:
-                                    std::cout << "Face type not supported for hierarchical approximation. Please check it. \n";
-                                    PanicButton();
-                            }
-                            
-                            int ef_seqnum = nshape == 0 ? -1 : seqnum;
-                            fConnectVector.push_back(new Connect(fNState,nshape,fOrder,nconnects,ef_seqnum));
-                            seqnum += nshape * fNState;
-                            face_to_connect[sideNodes] = nconnects;
-                            connect[i] = nconnects;
-                            nconnects++;
-                        } else {
-                            //ja existe um connect para essa face
-                            connect[i] = face_to_connect[sideNodes];
-                        }
-                    }
-                }
-            }
-
 
             el->setConnectivity(connect);
 
@@ -532,6 +430,9 @@ void CompMesh::Print(std::string filename){
 #include "HierarquicalOneD.h"
 #include "HierarquicalQuad.h"
 #include "HierarquicalTriangle.h"
+#include "HierarquicalTetrahedron.h"
+#include "HierarquicalHexahedron.h"
+#include "ShapeHexahedronQua.h"
 
 void CompMesh::BuildElements(){
     fElementVector.resize(fReference->NElements());
@@ -693,7 +594,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementWithMem<ShapeTetrahedronLin>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic tetrahedron not implemented yet
+                    fElementVector[iel] = new ElementWithMem<HierarquicalTetrahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 default:
                     break;
                 }
@@ -703,7 +605,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementTransient<ShapeTetrahedronLin>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic tetrahedron not implemented yet
+                    fElementVector[iel] = new ElementTransient<HierarquicalTetrahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 
                 default:
                     break;
@@ -714,7 +617,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementT<ShapeTetrahedronLin>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic tetrahedron not implemented yet
+                    fElementVector[iel] = new ElementT<HierarquicalTetrahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 
                 default:
                     break;
@@ -797,6 +701,19 @@ void CompMesh::BuildElements(){
             break;
         }
             
+        case 29:
+        {// Quadratic hexahedron (27 nodes)
+            if (fApproxType != ApproxType::EIsoparametric) PanicButton(); // hierarchical spaces use linear geometry
+            if (plasticmaterial){
+                fElementVector[iel] = new ElementWithMem<ShapeHexahedronQua>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+            } else if (transientmaterial){
+                fElementVector[iel] = new ElementTransient<ShapeHexahedronQua>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+            } else {
+                fElementVector[iel] = new ElementT<ShapeHexahedronQua>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+            }
+            break;
+        }
+
         case 12:
         {// Linear Hexahedron
             if (plasticmaterial){
@@ -805,7 +722,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementWithMem<ShapeHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic hexahedron not implemented yet
+                    fElementVector[iel] = new ElementWithMem<HierarquicalHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 default:
                     break;
                 }
@@ -815,7 +733,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementTransient<ShapeHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic hexahedron not implemented yet
+                    fElementVector[iel] = new ElementTransient<HierarquicalHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 
                 default:
                     break;
@@ -826,7 +745,8 @@ void CompMesh::BuildElements(){
                     fElementVector[iel] = new ElementT<ShapeHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
                     break;
                 case ApproxType::EHierarquic:
-                    PanicButton(); //Hierarquic hexahedron not implemented yet
+                    fElementVector[iel] = new ElementT<HierarquicalHexahedron>(iel,fReference->ElementVec()[iel],this,Material(fReference->ElementVec()[iel]->Material()));
+                    break;
                 
                 default:
                     break;

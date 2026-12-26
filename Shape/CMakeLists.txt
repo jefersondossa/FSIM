@@ -34,6 +34,14 @@ file(GLOB shape
     HierarquicalTriangle.cpp
     IncompleteQuad.h
     IncompleteQuad.cpp
+    HierarquicalTetrahedron.h
+    HierarquicalTetrahedron.cpp
+    HierarquicalHexahedron.h
+    HierarquicalHexahedron.cpp
+    HierarquicalTools.h
+    HierarquicalOrientation.h
+    ShapeHexahedronQua.h
+    ShapeHexahedronQua.cpp
 )
 
 set(SHAPE ${shape} PARENT_SCOPE)

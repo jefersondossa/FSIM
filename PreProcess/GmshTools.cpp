@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <cstdio>
 #include "ShapeHexahedron.h"
+#include "ShapeHexahedronQua.h"
 #include "ShapeOneDLin.h"
 #include "ShapeOneDQua.h"
 #include "ShapeOneDCub.h"
@@ -301,8 +302,8 @@ int GetNumberofNodes(int & el_type){
             break;
         case 12:
         {
-            // Quadratic Hexahedra
-            n_nodes = 20;
+            // Quadratic Hexahedra (27 nodes)
+            n_nodes = 27;
         }
             break;
         case 13:
@@ -761,6 +762,12 @@ GeoElement* InsertElement(GeoMesh * gmesh, int & physical_identifier, int & el_t
         {   // Linear Hexahedron
             gel = new GeoElementT<ShapeHexahedron>(el_identifier,Topology,gmesh,physical_identifier);
             gel->PrintType() = 12;
+            break;
+        }
+        case 12:
+        {   // Quadratic Hexahedron (27 nodes, gmsh ordering)
+            gel = new GeoElementT<ShapeHexahedronQua>(el_identifier,Topology,gmesh,physical_identifier);
+            gel->PrintType() = 29;
             break;
         }
         case 8:

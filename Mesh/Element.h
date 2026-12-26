@@ -132,6 +132,8 @@ public:
     virtual int NSides() = 0;
     virtual int NSideNodes(int iside) = 0;
     virtual int SideNodeLocIndex(int side, int node) = 0;
+    /// Number of shape functions associated with a side for a given order
+    virtual int NSideShapeFunctions(int side, int order) {PanicButton(); return -1;}
 
     REAL &GetIntPointDistFunction(int index){
         return  fIntegData.fDistFunction[index];

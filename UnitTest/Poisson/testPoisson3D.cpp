@@ -30,10 +30,11 @@ const int kVolumeId = 14;
 const int kBoundaryId = 13;
 
 /// Solves the problem on the mesh and returns the errors {L2, H1 seminorm, H1}
-VecDouble SolveProblem3D(GeoMesh *gmesh, int order){
-    CompMesh * cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
+VecDouble SolveProblem3D(GeoMesh *gmesh, int order, ApproxType approx){
+    CompMesh * cmesh = new CompMesh(gmesh,approx);
     cmesh->Dimension() = 3;
-    // Isoparametric shapes ignore the order; it sets the integration rule (2p+2)
+    // Hierarchical spaces take the order from here; isoparametric shapes ignore it
+    // (it only sets the integration rule)
     cmesh->SetDefaultOrder(order);
 
     Poisson * mat = new Poisson(kVolumeId,3,1);
@@ -59,30 +60,54 @@ VecDouble SolveProblem3D(GeoMesh *gmesh, int order){
 }
 
 /// Runs the refinement sequence with cubo.geo and checks the L2 and H1 convergence rates
-void CheckConvergence3D(bool hexa, int order, const std::vector<int> &ndivs){
+void CheckConvergence3D(bool hexa, int order, const std::vector<int> &ndivs,
+                        ApproxType approx = ApproxType::EIsoparametric){
+    const bool hierarquic = approx != ApproxType::EIsoparametric;
+    // Hierarchical spaces are built on linear geometry
+    const int geoOrder = hierarquic ? 1 : order;
     std::vector<double> h, errL2, errH1;
     for (int ndiv : ndivs){
-        std::string mesh = PoissonConvergence::GenerateMesh("cubo.geo", 3, order, ndiv, "hexa", hexa ? 1 : 0);
+        std::string mesh = PoissonConvergence::GenerateMesh("cubo.geo", 3, geoOrder, ndiv, "hexa", hexa ? 1 : 0);
         GeoMesh * gmesh = new GeoMesh();
         GmshTools::Read(*gmesh, mesh);
 
-        VecDouble errors = SolveProblem3D(gmesh, order);
+        VecDouble errors = SolveProblem3D(gmesh, order, approx);
         h.push_back(1./ndiv);
         errL2.push_back(errors[0]);
         errH1.push_back(errors[2]);
     }
-    std::string label = std::string(hexa ? "Hexahedron" : "Tetrahedron") + " order " + std::to_string(order);
+    std::string label = std::string(hierarquic ? "Hierarquic " : "Isoparametric ")
+                      + (hexa ? "hexahedron" : "tetrahedron") + " order " + std::to_string(order);
     PoissonConvergence::CheckRates(label, order, h, errL2, errH1);
 }
 
-TEST_CASE("Poisson_3D","[Poisson]")
+TEST_CASE("Poisson_3D_Isoparametric","[Poisson][isoparametric]")
 {
-    SECTION("Check Isoparametric 3D"){
-        // Tetrahedra of order 1, 2 and 3
+    SECTION("Tetrahedra"){
         CheckConvergence3D(false, 1, {4, 8, 16});
         CheckConvergence3D(false, 2, {2, 4, 8});
         CheckConvergence3D(false, 3, {2, 4, 8});
-        // Linear hexahedra (the only hexahedron available in GmshTools)
+    }
+    SECTION("Hexahedra"){
         CheckConvergence3D(true, 1, {2, 4, 8});
+        CheckConvergence3D(true, 2, {2, 4, 8}); // 27-node hexahedra
+    }
+}
+
+TEST_CASE("Poisson_3D_Hierarquic","[Poisson][hierarquic]")
+{
+    const int maxOrder = 4;
+    // Coarser sequences for the higher orders keep the run time reasonable
+    auto ndivs = [](int order) -> std::vector<int> {
+        if (order == 1) return {4, 8, 16};
+        return {2, 4, 8};
+    };
+    for (int order = 1; order <= maxOrder; order++){
+        DYNAMIC_SECTION("Tetrahedra order " << order){
+            CheckConvergence3D(false, order, ndivs(order), ApproxType::EHierarquic);
+        }
+        DYNAMIC_SECTION("Hexahedra order " << order){
+            CheckConvergence3D(true, order, ndivs(order), ApproxType::EHierarquic);
+        }
     }
 }

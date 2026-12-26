@@ -24,28 +24,18 @@ void Poisson::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Sti
 
 void Poisson::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 
-    auto force = fForceFunction;
-    int nphi = data.fPhi.size();
+    const int nphi = data.fPhi.size();
+    const REAL WJ = data.fWeight * data.fJacA0  * data.fWeightFunction[index];
 
-    REAL WJ = data.fWeight * data.fJacA0  * data.fWeightFunction[index];
-
-    VecDouble forcingF(1);
+    thread_local VecDouble forcingF(1);
     forcingF.setZero();
-    VecDouble x_ = data.fX;
-    if (force) force(x_,forcingF);
+    if (fForceFunction) fForceFunction(data.fX,forcingF);
 
-    for (int i = nphi; i--; ){
-        REAL shapeFi = data.fPhi[i];
-
-        //Matrix residual
-        REAL K = 0.;
-        for (int l=fDimension; l--; ) K += data.fDPhiX0(l,i) * data.fDSolDx(0,l);
-
-        //Source term
-        REAL F = (forcingF[0]) * shapeFi;
-
-        Rhs[i] += (-K + F) * WJ;
-    };
+    // R_i += (f phi_i - grad(phi_i) . grad(u)) * WJ
+    const auto dphi = data.fDPhiX0.topRows(fDimension);
+    const auto gradU = data.fDSolDx.row(0).head(fDimension).transpose();
+    Rhs.head(nphi).noalias() += (WJ*forcingF[0]) * data.fPhi;
+    Rhs.head(nphi).noalias() -= WJ * (dphi.transpose() * gradU);
 };
 
 void Poisson::ComputeError(IntPointData &data, VecDouble &errors){

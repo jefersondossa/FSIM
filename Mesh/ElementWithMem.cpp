@@ -401,6 +401,9 @@ void ElementWithMem<compshape>::ComputeElContribution(std::vector<MatrixDouble> 
 #include "HierarquicalQuad.h"
 #include "HierarquicalTriangle.h"
 #include "IncompleteQuad.h"
+#include "HierarquicalTetrahedron.h"
+#include "HierarquicalHexahedron.h"
+#include "ShapeHexahedronQua.h"
 
 
 template class ElementWithMem<ShapePoint>;
@@ -420,3 +423,6 @@ template class ElementWithMem<ShapeTetrahedronLin>;
 template class ElementWithMem<ShapeTetrahedronQua>;
 template class ElementWithMem<ShapeTetrahedronCub>;
 template class ElementWithMem<ShapeHexahedron>;
+template class ElementWithMem<ShapeHexahedronQua>;
+template class ElementWithMem<HierarquicalTetrahedron>;
+template class ElementWithMem<HierarquicalHexahedron>;
