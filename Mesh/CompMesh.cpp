@@ -141,7 +141,7 @@ void CompMesh::BuildIsoparametricConnects(){
                 fConnectVector[connect_index] = new Connect(fNState,1,fOrder,connect_index,seqnum);
                 connect[i] = connect_index;
                 connect_index++;
-                seqnum++;
+                seqnum += fNState;
             }
             el->setConnectivity(connect);
         }

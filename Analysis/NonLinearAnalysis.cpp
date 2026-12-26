@@ -9,25 +9,10 @@ void NonLinearAnalysis::UpdateSolution(){
     
     this->GlobalMatrix()->ExpandSolution();
 
-    //Updates nodal values
-    int Ione = 1;
-    int Ii;
-    REAL val;
-    
-    int nstartDOF = 0;
-    for (int imesh = 0; imesh < this->MeshVector().size(); imesh++){
-        if (imesh > 0) nstartDOF += this->MeshVector()[imesh-1]->NGlobalDOF();
-        for (int i = 0; i < this->MeshVector()[imesh]->NConnects(); ++i){
-            int nstate = this->MeshVector()[imesh]->NState();
-            for (int k = 0; k<nstate; k++){
-                Ii = nstartDOF + nstate*i+k;
-                val = this->GlobalMatrix()->GetValueSolution(Ii);
-                // ierr = VecGetValues(All, Ione, &Ii, &val);
-                this->MeshVector()[imesh]->ConnectVec()[i] -> IncrementSolution(k,val);
-            }
-            // std::cout << "Solution mesh " << imesh << " " << i <<" " << val <<"\n";
-        };
-    }
+    //Updates connect values with the Newton increment
+    ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
+        c->IncrementSolution(k, this->GlobalMatrix()->GetValueSolution(eq), ishape);
+    });
     this->GlobalMatrix()->ClearSolution();
 }
 
@@ -36,10 +21,6 @@ void NonLinearAnalysis::UpdateSolution(){
 PetscErrorCode NonLinearAnalysis::FormFunction(SNES snes, Vec u, Vec b, void *ptr){
     NonLinearAnalysis *an = static_cast<NonLinearAnalysis * >(ptr);
     an->GlobalMatrix()->ExpandSolution();
-
-    //Updates nodal values
-    PetscInt Ione = 1;
-    PetscInt Ii;
 
 
     // std::cout << "PrintSol = \n"; 
@@ -57,21 +38,12 @@ PetscErrorCode NonLinearAnalysis::FormFunction(SNES snes, Vec u, Vec b, void *pt
     // std::cout << "PrintSolAll = \n"; 
     // VecView(SolAll,PETSC_VIEWER_STDOUT_WORLD);
     
-    PetscInt nstartDOF = 0;
-    for (int imesh = 0; imesh < an->MeshVector().size(); imesh++){
-        if (imesh > 0) nstartDOF += an->MeshVector()[imesh-1]->NGlobalDOF();
-        for (int i = 0; i < an->MeshVector()[imesh]->NConnects(); ++i){
-            int nstate = an->MeshVector()[imesh]->NState();
-            for (int k = 0; k<nstate; k++){
-                Ii = nstartDOF + nstate*i+k;
-                int Ione = 1;
-                PetscScalar val;
-                VecGetValues(SolAll, Ione, &Ii, &val);
-                // REAL prevsol = an->MeshVector()[imesh]->NodeVec()[i] -> GetSolution(k);
-                an->MeshVector()[imesh]->ConnectVec()[i] -> SetSolution(k,val);
-            }
-        };
-    }
+    an->ForEachConnectDof([&SolAll](Connect *c, int k, int ishape, int eq){
+        PetscInt Ii = eq;
+        PetscScalar val;
+        VecGetValues(SolAll, 1, &Ii, &val);
+        c->SetSolution(k, val, ishape);
+    });
 
     VecDestroy(&SolAll);
     // this->GlobalMatrix()->ClearSolution();

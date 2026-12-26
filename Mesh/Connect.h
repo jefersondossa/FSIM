@@ -59,12 +59,12 @@ public:
     /// @brief Sets the solution
     /// @param istate state variable index
     /// @param sol solution
-    void SetSolution(int istate, REAL sol);
+    void SetSolution(int istate, REAL sol, int ishape = 0);
 
     /// @brief Increments the solution of a given state variable
     /// @param istate state variable index
     /// @param sol increment
-    void IncrementSolution(int istate, REAL sol);
+    void IncrementSolution(int istate, REAL sol, int ishape = 0);
 
     /// @brief Returns a vector with all solutions
     /// @return Solution vector
@@ -81,23 +81,24 @@ public:
     /// @brief Returns the solution of a given state variable
     /// @param istate state variable index
     /// @return solution
-    REAL GetSolution(int istate) const {
-        return fSolution[istate];
+    /// @param ishape shape function index inside the connect (DOFs are stored shape-major)
+    REAL GetSolution(int istate, int ishape = 0) const {
+        return fSolution[ishape*fNState + istate];
     }
 
     /// @brief Returns the nodal solution of a given state variable in the previous time/load step
     /// @param istate state variable index
     /// @return solution
-    REAL GetPreviousSolution(int istate) const {
-        return fPrevSolution[istate];
+    REAL GetPreviousSolution(int istate, int ishape = 0) const {
+        return fPrevSolution[ishape*fNState + istate];
     }
-    void SetPreviousSolution(int istate, REAL val);
+    void SetPreviousSolution(int istate, REAL val, int ishape = 0);
 
     /// @brief Returns the solution first time derivative of a given state variable
     /// @param istate state variable index
     /// @return solution first time derivative
-    REAL GetDSolutionDTime(int istate) const {
-        return fDTimeSolution[istate];
+    REAL GetDSolutionDTime(int istate, int ishape = 0) const {
+        return fDTimeSolution[ishape*fNState + istate];
     }
     VecDouble &SolutionDTime(){
         return fDTimeSolution;
@@ -107,8 +108,8 @@ public:
     /// @brief Returns the solution second time derivative of a given state variable
     /// @param istate state variable index
     /// @return solution second time derivative
-    REAL GetDSolutionDDTime(int istate) const {
-        return fDDTimeSolution[istate];
+    REAL GetDSolutionDDTime(int istate, int ishape = 0) const {
+        return fDDTimeSolution[ishape*fNState + istate];
     }
     VecDouble &SolutionDDTime(){
         return fDDTimeSolution;

@@ -201,6 +201,7 @@ void VTUGenerator::PrintResultsIsoparametric(CompMesh *cmesh, std::string filena
     std::set<int> elsToPrint;
     for (int iel = 0; iel < cmesh->NElements(); iel++){
         auto compel = cmesh->ElementVec()[iel];
+        if (!compel) continue;
         if (compel->Dimension() != cmesh->Dimension()) continue;
         WeakForm* weak = compel->GetWeakForm();
         if (weak == nullptr || 

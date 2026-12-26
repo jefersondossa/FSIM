@@ -828,16 +828,16 @@ GeoElement* InsertElement(GeoMesh * gmesh, int & physical_identifier, int & el_t
             // Nós das arestas
             Topology2[4]  = Topology[15];
             Topology2[5]  = Topology[14];
-            Topology2[6]  = Topology[12];
-            Topology2[7]  = Topology[13];
-            Topology2[8]  = Topology[7];
-            Topology2[9]  = Topology[6];
-            Topology2[10] = Topology[5];
-            Topology2[11] = Topology[4];
-            Topology2[12] = Topology[10];
-            Topology2[13] = Topology[11];
-            Topology2[14] = Topology[8];
-            Topology2[15] = Topology[9];
+            Topology2[6]  = Topology[4];
+            Topology2[7]  = Topology[5];
+            Topology2[8]  = Topology[13];
+            Topology2[9]  = Topology[12];
+            Topology2[10] = Topology[7];
+            Topology2[11] = Topology[6];
+            Topology2[12] = Topology[11];
+            Topology2[13] = Topology[10];
+            Topology2[14] = Topology[9];
+            Topology2[15] = Topology[8];
 
             // Nós das faces
             Topology2[16] = Topology[17];

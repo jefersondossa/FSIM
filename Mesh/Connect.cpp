@@ -26,13 +26,12 @@ void Connect::AllocateTimeDerivatives(){
     fDDTimeSolution.setZero();
 }
 
-void Connect::SetSolution(int istate, REAL sol){
-    // fPrevSolution[istate] = fSolution[istate];
-    fSolution[istate] = sol;
+void Connect::SetSolution(int istate, REAL sol, int ishape){
+    fSolution[ishape*fNState + istate] = sol;
 }
 
-void Connect::IncrementSolution(int istate, REAL sol){
-    fSolution[istate] += sol;
+void Connect::IncrementSolution(int istate, REAL sol, int ishape){
+    fSolution[ishape*fNState + istate] += sol;
 }
 
 void Connect::SetDSolutionDTime(int istate, REAL val){
@@ -43,8 +42,8 @@ void Connect::SetDSolutionDDTime(int istate, REAL val){
     fDDTimeSolution[istate] = val;
 };
 
-void Connect::SetPreviousSolution(int istate, REAL val){
-    fPrevSolution[istate] = val;
+void Connect::SetPreviousSolution(int istate, REAL val, int ishape){
+    fPrevSolution[ishape*fNState + istate] = val;
 };
 
 

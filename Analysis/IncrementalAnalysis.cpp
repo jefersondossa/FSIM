@@ -102,27 +102,12 @@ void IncrementalAnalysis::UpdateSolution(){
     
     this->GlobalMatrix()->ExpandSolution();
 
-    //Updates nodal values
-    int Ione = 1;
-    int Ii;
-    REAL val;
-    
-    int nstartDOF = 0;
-    for (int imesh = 0; imesh < this->MeshVector().size(); imesh++){
-        if (imesh > 0) nstartDOF += this->MeshVector()[imesh-1]->NGlobalDOF();
-        for (int i = 0; i < this->MeshVector()[imesh]->NNodes(); ++i){
-            int nstate = this->MeshVector()[imesh]->NState();
-            for (int k = 0; k<nstate; k++){
-                Ii = nstartDOF + nstate*i+k;
-                val = this->GlobalMatrix()->GetValueSolution(Ii);
-                // ierr = VecGetValues(All, Ione, &Ii, &val);
-                REAL prevsol = this->MeshVector()[imesh]->NodeVec()[i] -> GetSolution(k);
-                this->MeshVector()[imesh]->NodeVec()[i] -> SetPreviousSolution(k,prevsol);
-                this->MeshVector()[imesh]->NodeVec()[i] -> SetSolution(k,val);
-            }
-            // std::cout << "Solution mesh " << imesh << " " << i <<" " << val <<"\n";
-        };
-    }
+    //Updates connect values (SNES returns the full solution, not an increment)
+    ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
+        REAL val = this->GlobalMatrix()->GetValueSolution(eq);
+        c->SetPreviousSolution(k, c->GetSolution(k,ishape), ishape);
+        c->SetSolution(k, val, ishape);
+    });
     this->GlobalMatrix()->ClearSolution();
 }
 #else
@@ -130,27 +115,12 @@ void IncrementalAnalysis::UpdateSolution(){
     
     this->GlobalMatrix()->ExpandSolution();
 
-    //Updates nodal values
-    int Ione = 1;
-    int Ii;
-    REAL val;
-    
-    int nstartDOF = 0;
-    for (int imesh = 0; imesh < this->MeshVector().size(); imesh++){
-        if (imesh > 0) nstartDOF += this->MeshVector()[imesh-1]->NGlobalDOF();
-        for (int i = 0; i < this->MeshVector()[imesh]->NConnects(); ++i){
-            int nstate = this->MeshVector()[imesh]->NState();
-            for (int k = 0; k<nstate; k++){
-                Ii = nstartDOF + nstate*i+k;
-                val = this->GlobalMatrix()->GetValueSolution(Ii);
-                // ierr = VecGetValues(All, Ione, &Ii, &val);
-                REAL prevsol = this->MeshVector()[imesh]->ConnectVec()[i] -> GetSolution(k);
-                this->MeshVector()[imesh]->ConnectVec()[i] -> SetPreviousSolution(k,prevsol);
-                this->MeshVector()[imesh]->ConnectVec()[i] -> IncrementSolution(k,val);
-            }
-            // std::cout << "Solution mesh " << imesh << " " << i <<" " << val <<"\n";
-        };
-    }
+    //Updates connect values with the solution increment
+    ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
+        REAL val = this->GlobalMatrix()->GetValueSolution(eq);
+        c->SetPreviousSolution(k, c->GetSolution(k,ishape), ishape);
+        c->IncrementSolution(k, val, ishape);
+    });
     this->GlobalMatrix()->ClearSolution();
 }
 #endif

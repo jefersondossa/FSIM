@@ -3,6 +3,7 @@
 
 #include "Element.h"
 #include "CompMesh.h"
+#include "Connect.h"
 #include "Arlequin.h"
 #include "LinearSolver.h"
 #include "MatrixType.h"
@@ -32,6 +33,29 @@ protected:
     //PetscVariable
     MatrixType       *fGlobalMatrix = nullptr;
     LinearSolver     *fSolver = nullptr;
+
+    /// Calls f(connect, istate, ishape, eq) for every DOF of every connect of every mesh,
+    /// where eq is the global equation number used by the assembly:
+    /// startDOF(mesh) + seqnum + ishape*nstate + istate.
+    template<class F>
+    void ForEachConnectDof(F &&f){
+        int nstartDOF = 0;
+        for (int imesh = 0; imesh < static_cast<int>(fMeshVector.size()); imesh++){
+            if (imesh > 0) nstartDOF += fMeshVector[imesh-1]->NGlobalDOF();
+            for (Connect *c : fMeshVector[imesh]->ConnectVec()){
+                if (!c) continue;
+                const int seqnum = c->GetSequenceNumber();
+                const int nstate = c->GetNStateVariables();
+                const int nshape = c->GetNShapeFunctions();
+                if (seqnum < 0 || nshape == 0) continue;
+                for (int ishape = 0; ishape < nshape; ishape++){
+                    for (int k = 0; k < nstate; k++){
+                        f(c, k, ishape, nstartDOF + seqnum + ishape*nstate + k);
+                    }
+                }
+            }
+        }
+    }
 
 public:
     

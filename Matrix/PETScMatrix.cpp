@@ -125,7 +125,7 @@ void PETScMatrix::PutValueSolution(int &row, REAL &val) {
 
 REAL PETScMatrix::GetValueSolution(int &row) {
     int Ione = 1;
-    PETScScalar val;
+    PetscScalar val;
     VecGetValues(fSolutionAll, Ione, &row, &val);
     return val;
 };

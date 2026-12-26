@@ -44,42 +44,25 @@ void LinearAnalysis::UpdateSolution(){
             for (int  iconnect = 0; iconnect < c.size(); iconnect++){
                 Connect * con = c[iconnect];
                 int nstate = con->GetNStateVariables();
-                for (int k = 0; k<nstate; k++){
-                    Ii = con->GetSequenceNumber() + k;
-                    if (Ii < 0) continue;
-                    val = this->GlobalMatrix()->GetValueSolution(Ii);
-                    // ierr = VecGetValues(All, Ione, &Ii, &val);
-                    int nshape = con->GetNShapeFunctions();
-                    if (nshape == 0) continue;
-                    REAL sol = con -> Solution()[k];
-                    con -> SetPreviousSolution(k,sol);
-                    con -> SetSolution(k,val);
+                int nshape = con->GetNShapeFunctions();
+                if (nshape == 0 || con->GetSequenceNumber() < 0) continue;
+                // DOFs of a connect are stored shape-major: seqnum + ishape*nstate + k
+                for (int ishape = 0; ishape < nshape; ishape++){
+                    for (int k = 0; k<nstate; k++){
+                        Ii = con->GetSequenceNumber() + ishape*nstate + k;
+                        val = this->GlobalMatrix()->GetValueSolution(Ii);
+                        con -> SetPreviousSolution(k,con->GetSolution(k,ishape),ishape);
+                        con -> SetSolution(k,val,ishape);
+                    }
                 }
             }
         }
     } else {
-        int nstartDOF = 0;
-        for (int imesh = 0; imesh < this->MeshVector().size(); imesh++){
-            if (imesh > 0) nstartDOF += this->MeshVector()[imesh-1]->NGlobalDOF();
-            
-            for (int iconnect = 0; iconnect < this->MeshVector()[imesh]->NConnects(); iconnect++){
-                Connect * c = this->MeshVector()[imesh]->ConnectVec()[iconnect];
-                int fSeqnum = c->GetSequenceNumber();
-                if (fSeqnum < 0) continue;
-                int nstate = c->GetNStateVariables();
-                if (c->GetNShapeFunctions() == 0) continue;
-                for (int k = 0; k<nstate; k++){
-                    Ii = nstartDOF + fSeqnum + k;
-                    val = this->GlobalMatrix()->GetValueSolution(Ii);
-                    // ierr = VecGetValues(All, Ione, &Ii, &val);
-                    int nshape = c->GetNShapeFunctions();
-                    if (nshape == 0) continue;
-                    REAL sol = c -> Solution()[k];
-                    c -> SetPreviousSolution(k,sol);
-                    c -> SetSolution(k,val);
-                }
-            };
-        }
+        ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
+            REAL val = this->GlobalMatrix()->GetValueSolution(eq);
+            c->SetPreviousSolution(k, c->GetSolution(k,ishape), ishape);
+            c->SetSolution(k, val, ishape);
+        });
     }
 
     // for (int iconnect = 0; iconnect < fMeshVector[0]->NConnects(); iconnect++){

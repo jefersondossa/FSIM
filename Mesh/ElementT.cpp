@@ -367,8 +367,8 @@ void ElementT<compshape>::interpolateSolDTimeDerivatives() {
         for (int ishape = 0; ishape < nshape; ishape++){
             REAL shapeFi = fIntegData.fPhi[count];
             for (int j = 0; j < nstate; j++ ){
-                fIntegData.fDSolDt[j] += fConnect[iside] -> GetDSolutionDTime(j) * shapeFi;
-                fIntegData.fDSolDDt[j] += fConnect[iside] -> GetDSolutionDDTime(j) * shapeFi;
+                fIntegData.fDSolDt[j] += fConnect[iside] -> GetDSolutionDTime(j,ishape) * shapeFi;
+                fIntegData.fDSolDDt[j] += fConnect[iside] -> GetDSolutionDDTime(j,ishape) * shapeFi;
             }
             count++;
         }
@@ -418,9 +418,9 @@ void ElementT<compshape>::interpolateSolution() {
             for (int ishape = 0; ishape < nshape; ishape++){
                 REAL shapeFi = fIntegData.fPhi[count];
                 for (int j = 0; j < nstate; j++ ){
-                    fIntegData.fSol[j] += fConnect[iside] -> GetSolution(j) * shapeFi;
+                    fIntegData.fSol[j] += fConnect[iside] -> GetSolution(j,ishape) * shapeFi;
                     if (fIntegData.fSolPrev.size() != 0) {
-                        fIntegData.fSolPrev[j] += fConnect[iside] -> GetPreviousSolution(j) * shapeFi;
+                        fIntegData.fSolPrev[j] += fConnect[iside] -> GetPreviousSolution(j,ishape) * shapeFi;
                     }
                 }
                 count++;
@@ -448,17 +448,17 @@ void ElementT<compshape>::interpolateSolution(VecDouble &phi, VecDouble &u_) {
 
     int count = 0;
     for (int iside = 0; iside < compshape::NSides; iside++){
-        REAL shapeFi = phi[count];
         int nshape = compshape::NShapeFunctions(iside,this->fMesh->GetDefaultOrder());
         if (nshape == 0) continue;
         int nstate = fMesh->NState();
 
         for (int ishape = 0; ishape < nshape; ishape++){
+            REAL shapeFi = phi[count];
             for (int j = 0; j < nstate; j++ ){
-                u_[j] += fConnect[iside] -> GetSolution(j) * shapeFi;
+                u_[j] += fConnect[iside] -> GetSolution(j,ishape) * shapeFi;
             }
+            count++;
         }
-        count += nshape;
     }
 }
 
@@ -479,11 +479,11 @@ void ElementT<compshape>::interpolateSolDerivatives(MatrixDouble &du_dx) {
         for (int ishape = 0; ishape < nshape; ishape++){
             for (int j = 0; j < DIM; j++ ){
                 for (int k = 0; k < nstate; k++ ){
-                    du_dx(k,j) += fConnect[iside] -> GetSolution(k) *fIntegData.fDPhiX0(j,count);
+                    du_dx(k,j) += fConnect[iside] -> GetSolution(k,ishape) *fIntegData.fDPhiX0(j,count);
                 }
             }
+            count++;
         }
-        count += nshape;
     }
     
 }
@@ -501,11 +501,11 @@ void ElementT<compshape>::interpolateSolDerivatives(MatrixDouble &dphidx, Matrix
         for (int ishape = 0; ishape < nshape; ishape++){
             for (int j = 0; j < DIM; j++ ){
                 for (int k = 0; k < nstate; k++ ){
-                    du_dx(k,j) += fConnect[iside] -> GetSolution(k) *dphidx(j,count);
+                    du_dx(k,j) += fConnect[iside] -> GetSolution(k,ishape) *dphidx(j,count);
                 }
             }
+            count++;
         }
-        count += nshape;
     }
 }
 
@@ -538,11 +538,11 @@ void ElementT<compshape>::interpolateSolDerivatives() {
             for (int ishape = 0; ishape < nshape; ishape++){
                 for (int j = 0; j < compshape::Dimension; j++ ){
                     for (int k = 0; k < nstate; k++ ){
-                        fIntegData.fDSolDx(k,j) += fConnect[iside] -> GetSolution(k) *fIntegData.fDPhiX0(j,count);
+                        fIntegData.fDSolDx(k,j) += fConnect[iside] -> GetSolution(k,ishape) *fIntegData.fDPhiX0(j,count);
 
-                        if (flag) fIntegData.fDSolDxPrev(k,j) += fConnect[iside] -> GetPreviousSolution(k) * fIntegData.fDPhiX0(j,count);
+                        if (flag) fIntegData.fDSolDxPrev(k,j) += fConnect[iside] -> GetPreviousSolution(k,ishape) * fIntegData.fDPhiX0(j,count);
 
-                        if (fIntegData.fNeedsDSolDAdim) fIntegData.fDSolDAdim(k,j) += fConnect[iside] -> GetSolution(k) * fIntegData.fDPhi(j,count);
+                        if (fIntegData.fNeedsDSolDAdim) fIntegData.fDSolDAdim(k,j) += fConnect[iside] -> GetSolution(k,ishape) * fIntegData.fDPhi(j,count);
 #ifdef DEBUG_BUILD
                         if (std::isnan(fIntegData.fDSolDx(k,j))){
                             PanicButton();
