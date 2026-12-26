@@ -41,30 +41,27 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
 
     int DIM = geoshape::Dimension;
     data.fA0Inv.setZero();
-    data.fAxes0.setZero();
     data.fA0.setZero();
-    data.fX.setZero();
-    VecDouble phigeo(geoshape::NShape);
-    MatrixDouble dphigeo(geoshape::Dimension,geoshape::NShape);
-    VecInt orders(geoshape::NSides);
+
+    // Work buffers reused between calls (this runs at every integration point)
+    thread_local VecDouble phigeo;
+    thread_local MatrixDouble dphigeo, coords;
+    thread_local VecInt orders;
+    phigeo.resize(geoshape::NShape);
+    dphigeo.resize(geoshape::Dimension,geoshape::NShape);
+    coords.resize(3,geoshape::NShape);
+    orders.resize(geoshape::NSides);
     orders.fill(1);
 
     geoshape::Shape(data.fAdimCoord,phigeo,dphigeo,orders);
 
-    data.fA0.setZero();
-    Vector3R xna;
-    for (int i = geoshape::NShape; i--; ){
-        for (int j = 3; j--; ){
-            // Approximate the integration space
-            data.fX[j] += fMesh->NodeVec()[fGeoNodes[i]] -> getCoordinateValue(j) * phigeo(i);
-            // std::cout << "Coord " << i << " " << j << " = " << fMesh->NodeVec()[fConnect[i]] -> getCoordinateValue(j) << std::endl;
-            xna[j] = fMesh->NodeVec()[fGeoNodes[i]] -> getCoordinateValue(j);
-            
-            for (int k = DIM; k--; ){
-                data.fAxes0(j,k) += xna[j] * dphigeo(k,i);
-            };
-        };
-    };
+    // Node coordinates (one column per node), integration point and tangent vectors
+    for (int i = 0; i < geoshape::NShape; i++){
+        const VecDouble &xna = fMesh->NodeVec()[fGeoNodes[i]]->getCoordinates();
+        for (int j = 0; j < 3; j++) coords(j,i) = xna[j];
+    }
+    data.fX.noalias() = coords * phigeo;
+    data.fAxes0.noalias() = coords * dphigeo.transpose();
 
     int ncols = DIM;
     int dim = DIM;
@@ -157,21 +154,10 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
                 // std::cout << "data.fA0Inv = \n" << data.fA0Inv << std::endl;
             } else {
                 //Computing the jacobian determinant and Inverse
-                data.fA0(0,0) = data.fAxes0(0,0);
-                data.fA0(0,1) = data.fAxes0(0,1);
-                data.fA0(1,0) = data.fAxes0(1,0);
-                data.fA0(1,1) = data.fAxes0(1,1);
-                data.fJacA0 = data.fA0(0,0) * data.fA0(1,1) - data.fA0(0,1) * data.fA0(1,0);
-
-                data.fA0Inv(0,0) = data.fA0(1,1) / data.fJacA0;
-                data.fA0Inv(1,1) = data.fA0(0,0) / data.fJacA0;
-                data.fA0Inv(0,1) = -data.fA0(0,1) / data.fJacA0;
-                data.fA0Inv(1,0) = -data.fA0(1,0) / data.fJacA0;
-
-                // std::cout << "data.fJacA0 = " << data.fJacA0 << std::endl;
-                // std::cout << "data.fA0 = \n" << data.fA0 << std::endl;
-                // std::cout << "data.fA0Inv = \n" << data.fA0Inv << std::endl;
-
+                const Eigen::Matrix2d A = data.fAxes0.topLeftCorner<2,2>();
+                data.fA0 = A;
+                data.fJacA0 = A.determinant();
+                data.fA0Inv = A.inverse();
                 data.fJacA0 = fabs(data.fJacA0);
             }
             
@@ -182,30 +168,10 @@ void GeoElementT<geoshape>::ComputeJacobian(IntPointData &data) {
             break;
         case 3:
         {
-            // axes.resize(dim, 3);
-
-            for (int i = 0; i < 3; i++) {
-                data.fA0(i, 0) = data.fAxes0(i, 0);
-                data.fA0(i, 1) = data.fAxes0(i, 1);
-                data.fA0(i, 2) = data.fAxes0(i, 2);
-            }
-            data.fJacA0 = 0.;
-            data.fJacA0 -= data.fA0(0, 2) * data.fA0(1, 1) * data.fA0(2, 0); //- a02 a11 a20
-            data.fJacA0 += data.fA0(0, 1) * data.fA0(1, 2) * data.fA0(2, 0); //+ a01 a12 a20
-            data.fJacA0 += data.fA0(0, 2) * data.fA0(1, 0) * data.fA0(2, 1); //+ a02 a10 a21
-            data.fJacA0 -= data.fA0(0, 0) * data.fA0(1, 2) * data.fA0(2, 1); //- a00 a12 a21
-            data.fJacA0 -= data.fA0(0, 1) * data.fA0(1, 0) * data.fA0(2, 2); //- a01 a10 a22
-            data.fJacA0 += data.fA0(0, 0) * data.fA0(1, 1) * data.fA0(2, 2); //+ a00 a11 a22
-
-            data.fA0Inv(0, 0) = (-data.fA0(1, 2) * data.fA0(2, 1) + data.fA0(1, 1) * data.fA0(2, 2)) / data.fJacA0; //-a12 a21 + a11 a22
-            data.fA0Inv(0, 1) = (data.fA0(0, 2) * data.fA0(2, 1) - data.fA0(0, 1) * data.fA0(2, 2)) / data.fJacA0; //a02 a21 - a01 a22
-            data.fA0Inv(0, 2) = (-data.fA0(0, 2) * data.fA0(1, 1) + data.fA0(0, 1) * data.fA0(1, 2)) / data.fJacA0; //-a02 a11 + a01 a12
-            data.fA0Inv(1, 0) = (data.fA0(1, 2) * data.fA0(2, 0) - data.fA0(1, 0) * data.fA0(2, 2)) / data.fJacA0; //a12 a20 - a10 a22
-            data.fA0Inv(1, 1) = (-data.fA0(0, 2) * data.fA0(2, 0) + data.fA0(0, 0) * data.fA0(2, 2)) / data.fJacA0; //-a02 a20 + a00 a22
-            data.fA0Inv(1, 2) = (data.fA0(0, 2) * data.fA0(1, 0) - data.fA0(0, 0) * data.fA0(1, 2)) / data.fJacA0; //a02 a10 - a00 a12
-            data.fA0Inv(2, 0) = (-data.fA0(1, 1) * data.fA0(2, 0) + data.fA0(1, 0) * data.fA0(2, 1)) / data.fJacA0; //-a11 a20 + a10 a21
-            data.fA0Inv(2, 1) = (data.fA0(0, 1) * data.fA0(2, 0) - data.fA0(0, 0) * data.fA0(2, 1)) / data.fJacA0; //a01 a20 - a00 a21
-            data.fA0Inv(2, 2) = (-data.fA0(0, 1) * data.fA0(1, 0) + data.fA0(0, 0) * data.fA0(1, 1)) / data.fJacA0; //-a01 a10 + a00 a11
+            const Eigen::Matrix3d A = data.fAxes0;
+            data.fA0 = A;
+            data.fJacA0 = A.determinant();
+            data.fA0Inv = A.inverse();
 
             data.fJacA0 = fabs(data.fJacA0);
 

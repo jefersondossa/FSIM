@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "IntRuleTetrahedron.h"
+#include "IntRule1d.h"
 
 
 static int ComputingSymmetricCubatureRule(int order, MatrixDouble &Points, VecDouble &Weights);
@@ -21,10 +22,35 @@ void IntRuleTetrahedron::SetOrder(int order) {
     }
 #endif
 
-    fPoints.resize(3,1);
-    fWeights.resize(1);
     fOrder = order;
-    ComputingSymmetricCubatureRule(fOrder, fPoints, fWeights);
+    if (order <= 14){
+        // Symmetric rules with positive weights, close to the minimum number of points
+        ComputingSymmetricCubatureRule(fOrder, fPoints, fWeights);
+        return;
+    }
+
+    // Collapsed (Duffy) Gauss rule for higher orders: the cube [0,1]^3 is mapped onto the
+    // tetrahedron by x = u, y = v(1-u), z = w(1-u)(1-v), with Jacobian (1-u)^2 (1-v).
+    // A polynomial of degree `order` becomes of degree order+2 in u, order+1 in v and order
+    // in w, integrated exactly by n = order/2 + 2 Gauss points in each direction.
+    const int n = order/2 + 2;
+    VecDouble g(n), wg(n);
+    IntRule1d::gauleg(0., 1., g, wg);
+    fPoints.resize(n*n*n,3);
+    fWeights.resize(n*n*n);
+    int ip = 0;
+    for (int i = 0; i < n; i++){
+        for (int j = 0; j < n; j++){
+            for (int k = 0; k < n; k++){
+                const REAL u = g[i], v = g[j], w = g[k];
+                fPoints(ip,0) = u;
+                fPoints(ip,1) = v*(1. - u);
+                fPoints(ip,2) = w*(1. - u)*(1. - v);
+                fWeights[ip]  = wg[i]*wg[j]*wg[k]*(1. - u)*(1. - u)*(1. - v);
+                ip++;
+            }
+        }
+    }
 }
 
 #ifdef Length
@@ -415,7 +441,7 @@ long double QUAD_TETRA_P14_pts[Length(QUAD_TETRA_P14_wts) * 4] = {
 };
 
 int ComputingSymmetricCubatureRule(int order, MatrixDouble &Points, VecDouble &Weights) {
-    if (order > 14) order = 14;
+    if (order > 14) PanicButton(); // higher orders use the collapsed rule in SetOrder
     int NRGAUPO[15] = {1, 1, 4, 8, 14, 14, 24, 35, 46, 61, 81, 109, 140, 171, 236};
     REAL npoints = NRGAUPO[order];
 

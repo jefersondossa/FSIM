@@ -63,11 +63,6 @@ void HierarquicalQuad::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, 
         dphi.setZero();
         return;
     }
-    
-    if(maxorder >=3){
-        std::cout << "HierarquicalQuad::Shape : order not implemented, the side (edge) shape functions need to be compatibilized "  << "\n";
-        PanicButton();
-    }
 
     phi[0] = 0.25 * (1 - xi[0])*(1 - xi[1]);
     phi[1] = 0.25 * (1 + xi[0])*(1 - xi[1]);
@@ -85,60 +80,60 @@ void HierarquicalQuad::Shape(VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, 
 
     if (maxorder == 1) return;
 
+    // 1D hierarchical functions: [0] = (1-s)/2, [1] = (1+s)/2, [k] = P_k(s)-P_{k-2}(s), k >= 2.
+    // Each edge function is the 1D bubble in the local edge parameter s, which runs from node
+    // SideNodeLocIndex(side,0) to node SideNodeLocIndex(side,1), times the linear blend that is
+    // one on the edge. Its trace is then the bubble of the 1D hierarchical element.
+    // Edges 6 (node 2 -> 3) and 7 (node 3 -> 0) run against xi and eta: s = -xi, s = -eta.
     VecInt order1D(3);
     order1D[0] = order1D[1] = 1;
     order1D[2] = maxorder;
     
     int nshape1d = HierarquicalOneD::NShapeFunctions(order1D);
-    VecDouble phi0(nshape1d), phi1(nshape1d);
-    MatrixDouble dphi0(1,nshape1d), dphi1(1,nshape1d);
-    VecDouble xi0(1), xi1(1);
-    xi0[0] = xi[0];
-    xi1[0] = xi[1];
-    
-    HierarquicalOneD::Shape(xi0, phi0, dphi0, order1D);
-    HierarquicalOneD::Shape(xi1, phi1, dphi1, order1D);
+    VecDouble phiX(nshape1d), phiY(nshape1d), phiXr(nshape1d), phiYr(nshape1d);
+    MatrixDouble dphiX(1,nshape1d), dphiY(1,nshape1d), dphiXr(1,nshape1d), dphiYr(1,nshape1d);
+    VecDouble s(1);
+    s[0] =  xi[0]; HierarquicalOneD::Shape(s, phiX,  dphiX,  order1D);
+    s[0] =  xi[1]; HierarquicalOneD::Shape(s, phiY,  dphiY,  order1D);
+    s[0] = -xi[0]; HierarquicalOneD::Shape(s, phiXr, dphiXr, order1D);
+    s[0] = -xi[1]; HierarquicalOneD::Shape(s, phiYr, dphiYr, order1D);
 
     int count = 4;
-    int nsideshapes = NShapeFunctions(4,orders[4]);
-    // Side 4
-    for(int j=0; j < nsideshapes; j++) {
-        phi[count] = phi0[2+j]*phi1[0];
-        dphi(0,count) = dphi0(0,2+j)*phi1[0];
-        dphi(1,count) = phi0[2+j]*dphi1(0,0);
+    // Side 4: node 0 -> node 1 (eta = -1), s = xi
+    for(int j=0; j < NShapeFunctions(4,orders[4]); j++) {
+        phi[count] = phiX[2+j]*phiY[0];
+        dphi(0,count) = dphiX(0,2+j)*phiY[0];
+        dphi(1,count) = phiX[2+j]*dphiY(0,0);
         count++;
     }
-    nsideshapes = NShapeFunctions(5,orders[5]);
-    // Side 5
-    for(int j=0; j < nsideshapes; j++) {
-        phi[count] = phi0[1]*phi1[2+j];
-        dphi(0,count) = dphi0(0,1)*phi1[2+j];
-        dphi(1,count) = phi0[1]*dphi1(0,2+j);
+    // Side 5: node 1 -> node 2 (xi = 1), s = eta
+    for(int j=0; j < NShapeFunctions(5,orders[5]); j++) {
+        phi[count] = phiX[1]*phiY[2+j];
+        dphi(0,count) = dphiX(0,1)*phiY[2+j];
+        dphi(1,count) = phiX[1]*dphiY(0,2+j);
         count++;
     }
-    nsideshapes = NShapeFunctions(6,orders[6]);
-    // Side 6
-    for(int j=0; j < nsideshapes; j++) {
-        phi[count] = phi0[2+j]*phi1[1];
-        dphi(0,count) = dphi0(0,2+j)*phi1[1];
-        dphi(1,count) = phi0[2+j]*dphi1(0,1);
+    // Side 6: node 2 -> node 3 (eta = 1), s = -xi
+    for(int j=0; j < NShapeFunctions(6,orders[6]); j++) {
+        phi[count] = phiXr[2+j]*phiY[1];
+        dphi(0,count) = -dphiXr(0,2+j)*phiY[1];
+        dphi(1,count) = phiXr[2+j]*dphiY(0,1);
         count++;
     }
-    nsideshapes = NShapeFunctions(7,orders[7]);
-    // Side 7
-    for(int j=0; j < nsideshapes; j++) {
-        phi[count] = phi0[0]*phi1[2+j];
-        dphi(0,count) = dphi0(0,0)*phi1[2+j];
-        dphi(1,count) = phi0[0]*dphi1(0,2+j);
+    // Side 7: node 3 -> node 0 (xi = -1), s = -eta
+    for(int j=0; j < NShapeFunctions(7,orders[7]); j++) {
+        phi[count] = phiX[0]*phiYr[2+j];
+        dphi(0,count) = dphiX(0,0)*phiYr[2+j];
+        dphi(1,count) = -phiX[0]*dphiYr(0,2+j);
         count++;
     }
-    nsideshapes = HierarquicalOneD::NShapeFunctions(2,orders[8]);
-    // Side 8
-    for(int j=0; j < nsideshapes; j++) {
-        for(int k=0; k < nsideshapes; k++) {
-            phi[count] = phi0[2+j]*phi1[2+k];
-            dphi(0,count) = dphi0(0,2+j)*phi1[2+k];
-            dphi(1,count) = phi0[2+j]*dphi1(0,2+k);
+    // Side 8: interior, tensor product of the bubbles (full Q_p space)
+    int nbubbles = HierarquicalOneD::NShapeFunctions(2,orders[8]);
+    for(int j=0; j < nbubbles; j++) {
+        for(int k=0; k < nbubbles; k++) {
+            phi[count] = phiX[2+j]*phiY[2+k];
+            dphi(0,count) = dphiX(0,2+j)*phiY[2+k];
+            dphi(1,count) = phiX[2+j]*dphiY(0,2+k);
             count++;
         }
     }    

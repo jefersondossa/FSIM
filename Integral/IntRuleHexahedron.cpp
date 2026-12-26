@@ -76,29 +76,26 @@ void IntRuleHexahedron::SetOrder(int order) {
     }
 #endif
 
-    int nPoints = 2*order-1;
-    if (order == 0) {
-        nPoints = 1;
-    }
-    fPoints.resize(nPoints*nPoints*nPoints,3);
-    fWeights.resize(nPoints);//is resized in GaulegQuad
-    
-    
-    // auto vals= gaussQuadratureHexahedron(nPoints);
-    // fPoints = vals.first.transpose();
-    // fWeights = vals.second;
-    // gaussQuadrature3D(nPoints, fPoints, fWeights);
+    // Tensor product of 1D Gauss-Legendre rules. n points integrate exactly polynomials of
+    // degree 2n-1 in each direction, so n = order/2 + 1 points are enough for degree `order`.
+    const int n = order/2 + 1;
+    VecDouble co(n), w(n);
+    IntRule1d::gauleg(-1., 1., co, w);
 
-    VecDouble coordAux(nPoints*nPoints*nPoints);
-    gaulegHexa(-1,1,coordAux,fWeights);
-
-    for (int i = 0; i < nPoints*nPoints*nPoints; i++){
-        fPoints(i,0) = coordAux[i];
-        fPoints(i,1) = coordAux[i+nPoints*nPoints*nPoints];
-        fPoints(i,2) = coordAux[i+2*nPoints*nPoints*nPoints];
+    fPoints.resize(n*n*n,3);
+    fWeights.resize(n*n*n);
+    int ip = 0;
+    for (int i = 0; i < n; i++){
+        for (int j = 0; j < n; j++){
+            for (int k = 0; k < n; k++){
+                fPoints(ip,0) = co[i];
+                fPoints(ip,1) = co[j];
+                fPoints(ip,2) = co[k];
+                fWeights[ip]  = w[i]*w[j]*w[k];
+                ip++;
+            }
+        }
     }
-    // std::cout << "fPoints" << fPoints << std::endl;
-    // std::cout << "fWeights" << fWeights << std::endl;
 }
 
 void IntRuleHexahedron::gaulegHexa(const REAL x1, const REAL x2, VecDouble &co, VecDouble &w) {

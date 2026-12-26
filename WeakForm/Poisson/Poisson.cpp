@@ -17,16 +17,9 @@ void Poisson::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Sti
     REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
     int nphi = data.fPhi.size();
 
-    // Stiffness += data.fDPhiX0.transpose() * data.fDPhiX0 * WJ;
-
-    for (int i = nphi; i-- ; ){
-        for (int j = nphi; j-- ; ){            
-            for (int k = fDimension; k--;  ){
-                Stiffness(i,j) += data.fDPhiX0(k,i) * data.fDPhiX0(k,j) * WJ;
-            }
-        };
-    };
-    // 
+    // K_ij += sum_k dphi_i/dx_k dphi_j/dx_k * WJ, as one matrix product
+    const auto dphi = data.fDPhiX0.topRows(fDimension);
+    Stiffness.topLeftCorner(nphi,nphi).noalias() += WJ * (dphi.transpose() * dphi);
 }
 
 void Poisson::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){

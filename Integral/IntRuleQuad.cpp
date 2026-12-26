@@ -18,23 +18,19 @@ void IntRuleQuad::SetOrder(int order) {
     }
 #endif
 
-    int nPoints =  2*order-1;
-    if (order == 0) {
-        nPoints = 1;
-    }
-    //nPoints = 2;
-    fPoints.resize(nPoints*nPoints,2);
-    fWeights.resize(nPoints);//is resized in GaulegQuad
-    
-    VecDouble coordAux(nPoints);
-    gaulegQuad(-1,1,coordAux,fWeights);
+    // Tensor product of 1D Gauss-Legendre rules. n points integrate exactly polynomials of
+    // degree 2n-1 in each direction, so n = order/2 + 1 points are enough for degree `order`.
+    const int n = order/2 + 1;
+    VecDouble co(n), w(n);
+    IntRule1d::gauleg(-1., 1., co, w);
 
-    for (int i = 0; i < nPoints; i++)
-    {
-        for (int j = 0; j < nPoints; j++)
-        {
-            fPoints(i*nPoints+j,0) = coordAux[i];
-            fPoints(j+i*nPoints,1) = coordAux[j+nPoints];
+    fPoints.resize(n*n,2);
+    fWeights.resize(n*n);
+    for (int i = 0; i < n; i++){
+        for (int j = 0; j < n; j++){
+            fPoints(i*n+j,0) = co[i];
+            fPoints(i*n+j,1) = co[j];
+            fWeights[i*n+j]  = w[i]*w[j];
         }
     }
 }

@@ -27,7 +27,7 @@ class IntRuleTetrahedron : public IntRule
     // Return the maximum polynomial order that can be integrated exactly
     static int gMaxOrder()
     {
-        return 14;
+        return 40; // orders above 14 use a collapsed Gauss rule
     }
 
     // Return the maximum polynomial order that can be integrated exactly

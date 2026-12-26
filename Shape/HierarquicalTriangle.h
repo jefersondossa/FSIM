@@ -2,12 +2,12 @@
 #define HierarquicalTriangle_H
 
 #include "DataTypes.h"
-#include "IntRuleQuad.h"
+#include "IntRuleTriangle.h"
 
 class HierarquicalTriangle{
 public:
     // Type definition of local integration rule
-    typedef IntRuleQuad LocIntRule;
+    typedef IntRuleTriangle LocIntRule;
 
     // Element dimension
     const static int Dimension = 2;
@@ -18,6 +18,10 @@ public:
     const static int NSides = 7;
 
     const static ElementType ElType = ElementType::ETriangle;
+
+    // Edge shape functions are built in the local edge direction and must be
+    // oriented by OrientHierarquicEdges (see HierarquicalEdgeOrientation.h)
+    static constexpr bool HierarquicEdges = true;
 
     constexpr static int EdgePermutation[6][2] = {{0,1},{1,0},{1,2},{2,1},{2,0},{0,2}};
 

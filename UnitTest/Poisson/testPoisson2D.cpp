@@ -1,6 +1,5 @@
 #include <LinearAnalysis.h>
 #include <GmshTools.h>
-#include <VTUGenerator.h>
 #include <L2Projection.h>
 #include <Poisson.h>
 #include <catch2/catch.hpp>
@@ -45,10 +44,12 @@ void InsertPoissonMaterials2D(CompMesh *cmesh){
 }
 
 /// Solves the problem on the mesh and returns the errors {L2, H1 seminorm, H1}
-VecDouble SolveProblem2D(GeoMesh *gmesh, int order){
-    CompMesh * cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
+/// @param approx EIsoparametric: the approximation follows the geometric element (order only
+///               sets the integration rule, 2p+2); EHierarquic: hierarchical shape functions
+///               of degree order on top of a linear geometric mesh
+VecDouble SolveProblem2D(GeoMesh *gmesh, int order, ApproxType approx){
+    CompMesh * cmesh = new CompMesh(gmesh,approx);
     cmesh->Dimension() = 2;
-    // Isoparametric shapes ignore the order; it sets the integration rule (2p+2)
     cmesh->SetDefaultOrder(order);
     InsertPoissonMaterials2D(cmesh);
     cmesh->AutoBuild();
@@ -61,62 +62,64 @@ VecDouble SolveProblem2D(GeoMesh *gmesh, int order){
     return errors;
 }
 
-void SolveProblem2DHierarquic(GeoMesh *gmesh, int order){
-    CompMesh * cmesh = new CompMesh(gmesh,ApproxType::EHierarquic);
-    cmesh->SetDefaultOrder(order);
-    cmesh->Dimension() = 2;
-    InsertPoissonMaterials2D(cmesh);
-    cmesh->AutoBuild();
-
-    LinearAnalysis an(cmesh,SolverType::ELDLt);
-    an.Run();
-
-    std::vector<std::string> ScalarNames, VectorNames;
-    ScalarNames = {"Solution","ExactSolution"};
-    VectorNames = {"Derivative"};
-    VTUGenerator::PrintResults(cmesh,"resultPoisson",ScalarNames,VectorNames);
-
-    VecDouble errors(3);
-    an.PostProcessError(errors);
-}
-
 /// Runs the refinement sequence with placa.geo and checks the L2 and H1 convergence rates
-void CheckConvergence2D(bool quad, int order, const std::vector<int> &ndivs){
+void CheckConvergence2D(bool quad, int order, const std::vector<int> &ndivs,
+                        ApproxType approx = ApproxType::EIsoparametric){
+    const bool hierarquic = approx != ApproxType::EIsoparametric;
+    // Hierarchical spaces are built on straight (order 1) geometric elements
+    const int geoOrder = hierarquic ? 1 : order;
+
     std::vector<double> h, errL2, errH1;
     for (int ndiv : ndivs){
-        std::string mesh = PoissonConvergence::GenerateMesh("placa.geo", 2, order, ndiv, "quad", quad ? 1 : 0);
+        std::string mesh = PoissonConvergence::GenerateMesh("placa.geo", 2, geoOrder, ndiv, "quad", quad ? 1 : 0);
         GeoMesh * gmesh = new GeoMesh();
         GmshTools::Read(*gmesh, mesh);
 
-        VecDouble errors = SolveProblem2D(gmesh, order);
+        VecDouble errors = SolveProblem2D(gmesh, order, approx);
         h.push_back(1./ndiv);
         errL2.push_back(errors[0]);
         errH1.push_back(errors[2]);
     }
-    std::string label = std::string(quad ? "Quadrilateral" : "Triangle") + " order " + std::to_string(order);
+    std::string label = std::string(hierarquic ? "Hierarquic " : "Isoparametric ")
+                      + (quad ? "quadrilateral" : "triangle") + " order " + std::to_string(order);
     PoissonConvergence::CheckRates(label, order, h, errL2, errH1);
 }
 
-TEST_CASE("Poisson_2D","[Poisson]")
-{
-    const std::vector<int> ndivs = {4, 8, 16, 32};
+const std::vector<int> kNDivs = {4, 8, 16, 32};
 
+TEST_CASE("Poisson_2D_Isoparametric","[Poisson][isoparametric]")
+{
     SECTION("Check Isoparametric 2D"){
         // Triangles of order 1, 2 and 3
         for (int order = 1; order <= 3; order++){
-            CheckConvergence2D(false, order, ndivs);
+            CheckConvergence2D(false, order, kNDivs);
         }
         // Quadrilaterals of order 1 and 2
         for (int order = 1; order <= 2; order++){
-            CheckConvergence2D(true, order, ndivs);
+            CheckConvergence2D(true, order, kNDivs);
         }
     }
+}
 
-    // SECTION("Check 2DHierarquic"){
-    //     //Geometric Mesh
-    //     GeoMesh * gmesh1 = new GeoMesh();
-    //     GmshTools::Read(*gmesh1,"../../../UnitTest/Poisson/placa.msh");
-    //     //gmesh1->Print("gmesh.txt");
-    //     SolveProblem2DHierarquic(gmesh1, 1);
-    // }
+// Hierarchical shape functions of any order on linear triangles and quadrilaterals.
+// Each element type and order runs in its own section, so a failure is reported per case.
+// Run only these with: ./testPoisson2D "[hierarquic]"
+TEST_CASE("Poisson_2D_Hierarquic","[Poisson][hierarquic]")
+{
+    const int maxOrder = 6;
+    // For high orders the finest meshes would take the errors down to round-off,
+    // so a coarser sequence is used (the rate is measured on the two finest meshes)
+    auto ndivs = [](int order){
+        return order <= 3 ? kNDivs : std::vector<int>{2, 4, 8, 16};
+    };
+    for (int order = 1; order <= maxOrder; order++){
+        DYNAMIC_SECTION("Check Hierarquic 2D - triangles order " << order){
+            CheckConvergence2D(false, order, ndivs(order), ApproxType::EHierarquic);
+        }
+    }
+    for (int order = 1; order <= maxOrder; order++){
+        DYNAMIC_SECTION("Check Hierarquic 2D - quadrilaterals order " << order){
+            CheckConvergence2D(true, order, ndivs(order), ApproxType::EHierarquic);
+        }
+    }
 }

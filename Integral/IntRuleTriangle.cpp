@@ -1,5 +1,6 @@
 #include <iostream> 
 #include "IntRuleTriangle.h"
+#include "IntRule1d.h"
 
 IntRuleTriangle::IntRuleTriangle(){
 
@@ -133,7 +134,26 @@ void IntRuleTriangle::SetOrder(int order) {
         }
         break;
     default:
-        PanicButton();
+    {
+        // Collapsed (Duffy) Gauss rule for higher orders: the square [0,1]^2 is mapped onto
+        // the triangle by xi = u, eta = v(1-u), with Jacobian (1-u). A polynomial of degree
+        // `order` becomes of degree order+1 in u and order in v, integrated exactly by
+        // n = order/2 + 1 Gauss points in each direction.
+        const int n = order/2 + 1;
+        VecDouble u(n), wu(n);
+        IntRule1d::gauleg(0., 1., u, wu);
+        fPoints.resize(n*n,2);
+        fWeights.resize(n*n);
+        int ip = 0;
+        for (int i = 0; i < n; i++){
+            for (int j = 0; j < n; j++){
+                fPoints(ip,0) = u[i];
+                fPoints(ip,1) = u[j]*(1. - u[i]);
+                fWeights[ip] = wu[i]*wu[j]*(1. - u[i]);
+                ip++;
+            }
+        }
         break;
+    }
     }
 }

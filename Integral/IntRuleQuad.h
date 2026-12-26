@@ -28,7 +28,7 @@ class IntRuleQuad : public IntRule
     // Return the maximum polynomial order that can be integrated exactly
     static int gMaxOrder()
     {
-        return 20;
+        return 40;
     }
 
     // Return the maximum polynomial order that can be integrated exactly

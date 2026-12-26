@@ -19,6 +19,10 @@ public:
 
     const static ElementType ElType = ElementType::EQuadrilateral;
 
+    // Edge shape functions are built in the local edge direction and must be
+    // oriented by OrientHierarquicEdges (see HierarquicalEdgeOrientation.h)
+    static constexpr bool HierarquicEdges = true;
+
     constexpr static int EdgePermutation[8][2] = {{0,1},{1,0},{1,2},{2,1},{2,3},{3,2},{3,0},{0,3}};
 
     static VecInt GetEdgePermutation(int side){

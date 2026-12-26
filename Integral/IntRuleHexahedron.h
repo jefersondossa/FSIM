@@ -27,7 +27,7 @@ class IntRuleHexahedron : public IntRule
     // Return the maximum polynomial order that can be integrated exactly
     static int gMaxOrder()
     {
-        return 14;
+        return 40;
     }
 
     // Return the maximum polynomial order that can be integrated exactly

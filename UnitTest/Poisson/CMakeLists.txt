@@ -9,7 +9,7 @@ endif()
 target_link_libraries(test_Poisson PUBLIC fsarl_library Catch2::Catch2 Eigen3::Eigen)
 
 # 1D tests (meshes stored in this folder)
-add_unit_test(TestPoisson testPoisson.cpp)
+add_unit_test(testPoisson1D testPoisson.cpp)
 
 # 2D and 3D convergence tests: the meshes are generated with gmsh from placa.geo and cubo.geo
 find_program(GMSH_EXECUTABLE gmsh)

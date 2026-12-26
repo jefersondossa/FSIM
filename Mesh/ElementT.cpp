@@ -1,8 +1,22 @@
 #include "ElementT.h"
+#include "HierarquicalEdgeOrientation.h"
 #include "PositionalTruss.h"
 #include "ElasticityPositional2D.h"
 #include "L2Projection.h"
 #include "PositionalFrame2D.h"
+
+
+namespace {
+/// Shape functions of the element; the edge functions of hierarchical spaces are
+/// oriented with the global edge direction so that neighbouring elements match.
+template<class compshape>
+void ComputeShapeFunctions(GeoElement *gel, VecDouble &xi, VecDouble &phi, MatrixDouble &dphi, VecInt &orders){
+    compshape::Shape(xi,phi,dphi,orders);
+    if constexpr (HasHierarquicEdges<compshape>::value){
+        OrientHierarquicEdges<compshape>(gel->getGeometricNodes(),orders,phi,dphi);
+    }
+}
+} // namespace
 
 template<class compshape>
 ElementT<compshape>::ElementT() : Element(){
@@ -72,7 +86,7 @@ void ElementT<compshape>::ComputeSpatialDerivatives() {
     }
 
     //Shape functions
-    compshape::Shape(fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
+    ComputeShapeFunctions<compshape>(fReference,fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
     // shapeQuad.ShapeHessian(xsi,ddphi);
 
     //Shape functions spatial first derivatives
@@ -87,7 +101,7 @@ void ElementT<compshape>::ComputeCurrentSpatialDerivatives() {
     for (int i = compshape::NSides; i--; ) orders[i] = fConnect[i] -> GetOrder();
 
     MatrixDouble DphiComp(compshape::Dimension,compshape::NShapeFunctions(this->fMesh->GetDefaultOrder()));
-    compshape::Shape(fIntegData.fAdimCoord,fIntegData.fPhi,DphiComp,orders);
+    ComputeShapeFunctions<compshape>(fReference,fIntegData.fAdimCoord,fIntegData.fPhi,DphiComp,orders);
     // shapeQuad.ShapeHessian(xsi,ddphi);
     
     fIntegData.fDPhiX1.setZero();
@@ -244,7 +258,7 @@ void ElementT<compshape>::ComputeIntPointDistFunction(VecDouble &nodalval) {
         
     //     for (int i=0; i<DIM; i++) fIntegData.fAdimCoord[i] = fIntRule.PointList(index,i);
            
-    //     compshape::Shape(fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
+    //     ComputeShapeFunctions<compshape>(fReference,fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
 
     //     for (int j=0; j<geoshape::NShape; j++){
     //             fIntegData.fDistFunction[index] +=  fIntegData.fPhi[j] * nodalval[j];
@@ -344,7 +358,7 @@ REAL ElementT<compshape>::InterpolateVariable(VecDouble &nValues, int point) {
     VecInt orders(compshape::NSides);
     for (int i = compshape::NSides; i--; ) orders[i] = fConnect[i] -> GetOrder();
 
-    compshape::Shape(fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
+    ComputeShapeFunctions<compshape>(fReference,fIntegData.fAdimCoord,fIntegData.fPhi,fIntegData.fDPhi,orders);
     for (int i = nshape; i--; ){
         REAL shapeFi = fIntegData.fPhi[i];
         val += nValues[i] * shapeFi;

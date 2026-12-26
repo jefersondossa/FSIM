@@ -27,7 +27,7 @@ class IntRuleTriangle : public IntRule
     // Return the maximum polynomial order that can be integrated exactly
     static int gMaxOrder()
     {
-        return 10;
+        return 40; // orders above 9 use a collapsed Gauss rule
     }
 
     // Return the maximum polynomial order that can be integrated exactly
