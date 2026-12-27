@@ -4,6 +4,7 @@ add_library(test_library STATIC test_main.cpp)
 # set_property(TARGET test_library)
 add_subdirectory(Poisson)
 add_subdirectory(Elasticity)
+add_subdirectory(Stokes)
 
 target_link_libraries(test_library PUBLIC fsarl_library Catch2::Catch2 Eigen3::Eigen)
 

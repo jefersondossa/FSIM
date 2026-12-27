@@ -67,14 +67,17 @@ void Stokes::GetStabilizationParameter(int &index, IntPointData &data) {
         for (int j = DIM; j--; ) r[j] = 1. / std::sqrt(2.);
     };
     
+    // element lengths (Tezduyar): h = 2 / sum_a |r . grad N_a|. The absolute value must be taken
+    // for each shape function: |sum_a r . grad N_a| vanishes identically (partition of unity)
     for (int i = nphi; i--; ){
+        REAL rr = 0., ss = 0.;
         for (int j = DIM; j--; ){
-            hRGN_ += r[j] * dphi_dx(j,i);
-            hUGN_ += s[j] * dphi_dx(j,i);
+            rr += r[j] * dphi_dx(j,i);
+            ss += s[j] * dphi_dx(j,i);
         }
+        hRGN_ += std::fabs(rr);
+        hUGN_ += std::fabs(ss);
     };
-    hRGN_ = std::fabs(hRGN_);
-    hUGN_ = std::fabs(hUGN_);
 
     if (hRGN_ >= 1.e-10){
         hRGN_ = 2. / hRGN_;
@@ -198,9 +201,12 @@ void Stokes::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
             Rhs[(DIM+1)*i+k] += (-K - P + F) * WJ;
         }
 
+        // continuity + PSPG: (q, div u) + tau/rho (grad q, grad p - f) = 0. The stiffness holds
+        // +tau/rho (grad q, grad p), so the body force enters the right hand side as
+        // +tau/rho (grad q, f), i.e. with the minus sign inside Q
         REAL Q = divrU * shapeFi;
         for (int l=DIM; l--; ) Q += dphi_dx(l,i) * data.fDSolDx(DIM,l) * tPSPG_ / fDensity
-                                  + dphi_dx(l,i) * (forcingF[l]/fDensity) * tPSPG_;
+                                  - dphi_dx(l,i) * (forcingF[l]/fDensity) * tPSPG_;
 
         Rhs[(DIM+1)*i+DIM] += -Q * WJ;
                             
@@ -209,9 +215,40 @@ void Stokes::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
 };
 
 void Stokes::ComputeError(IntPointData &data, VecDouble &errors){
-    std::cout << "Not implemented yet\n";
-    
-    PanicButton();
+    // Same layout as MixedStokes: {L2 velocity, H1 seminorm velocity, L2 pressure, L2 div(velocity)}
+    // (squared). The exact solution returns u = (velocity, pressure) and
+    // gradU = (grad velocity; grad pressure), gradU(i,j) = du_i/dx_j.
+    errors.resize(4);
+    if (!fExactSol){
+        std::cout << "Stokes::ComputeError: provide an exact solution." << std::endl;
+        PanicButton();
+    }
+    const int DIM = fDimension;
+
+    VecDouble uExact(DIM+1);
+    MatrixDouble DuExact(DIM+1,DIM);
+    uExact.setZero();
+    DuExact.setZero();
+    VecDouble x_ = data.fX;
+    fExactSol(x_,uExact,DuExact);
+
+    const REAL WJ = data.fWeight * data.fJacA0;
+    REAL L2 = 0., semiH1 = 0., divh = 0., divEx = 0.;
+    for (int i = 0; i < DIM; i++){
+        L2 += (data.fSol[i]-uExact[i])*(data.fSol[i]-uExact[i]);
+        divh += data.fDSolDx(i,i);
+        divEx += DuExact(i,i);
+        for (int j = 0; j < DIM; j++){
+            const REAL d = data.fDSolDx(i,j)-DuExact(i,j);
+            semiH1 += d*d;
+        }
+    }
+    const REAL dp = data.fSol[DIM] - uExact[DIM];
+
+    errors[0] += L2 * WJ;
+    errors[1] += semiH1 * WJ;
+    errors[2] += dp*dp * WJ;
+    errors[3] += (divh-divEx)*(divh-divEx) * WJ;
 }
 
 int Stokes::VariableIndex(const std::string &name) const{

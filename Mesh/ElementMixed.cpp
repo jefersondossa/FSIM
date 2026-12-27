@@ -105,9 +105,25 @@ void ElementMixed::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecDoub
 
         //Computes the element stiffness matrix and residual vector
         if (!this->fWeakForm){
+            // No mixed weak form (e.g. boundary elements): each sub-element contributes with its
+            // own weak form to its own block of the element matrix. The element dofs are those of
+            // the sub-elements, in order (see MixedCompMesh::CreateMixedConnects), so the block of
+            // sub-element i starts after the dofs of the previous ones.
+            int offset = 0;
             for (int i = 0; i < nsub; i++){
-                fSubElements[i]->GetWeakForm()->ComputeStiffness(index, fSubElements[i]->IntegrationData(), jacobianNRMatrix);
-                fSubElements[i]->GetWeakForm()->ComputeResidual(index, fSubElements[i]->IntegrationData(), rhsVector);
+                const int nloc = fSubElements[i]->NLocDOF();
+                WeakForm *wf = fSubElements[i]->GetWeakForm();
+                if (wf && nloc > 0){
+                    thread_local MatrixDouble subStiffness;
+                    thread_local VecDouble subRhs;
+                    subStiffness.setZero(nloc, nloc);
+                    subRhs.setZero(nloc);
+                    wf->ComputeStiffness(index, fSubElements[i]->IntegrationData(), subStiffness);
+                    wf->ComputeResidual(index, fSubElements[i]->IntegrationData(), subRhs);
+                    jacobianNRMatrix.block(offset, offset, nloc, nloc) += subStiffness;
+                    rhsVector.segment(offset, nloc) += subRhs;
+                }
+                offset += nloc;
             }
             
         } else {
