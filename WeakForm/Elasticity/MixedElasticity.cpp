@@ -2,8 +2,8 @@
 
 MixedElasticity::MixedElasticity(int matid, int dim, REAL young, REAL poisson) : WeakForm() {
     this->fMatId = matid;
-    this->fNState = 2;
     fDimension = dim;
+    this->fNState = dim;   // displacement components
     fYoungModulus = young;
     fPoissonRatio = poisson;
     this->fType = WeakFormType::kMixedElasticity;
@@ -44,46 +44,75 @@ MixedElasticity::MixedElasticity(int matid, int dim, REAL young, REAL poisson) :
 };
 
 
-void MixedElasticity::ComputeStiffness(int &index, std::vector<IntPointData *> &data, MatrixDouble &Stiffness){
+namespace {
+// Mixed u-p stiffness contribution for a strain-displacement matrix B with nstrain rows
+// (Voigt notation, engineering shear strains):
+//   [ B^T D B     B^T m phiP^T ] [u]
+//   [ phiP m^T B  -phiP phiP^T/K ] [p]
+// with m = (1,..,1,0,..,0) (dim ones), so that m^T B is the divergence of the shape functions.
+template<int NSTRAIN, class TStrainMatrix, class TStrainRow>
+void MixedStiffness(int dim, REAL WJ, REAL bulk, const MatrixDouble &D6, const TStrainMatrix &matB,
+                    const VecDouble &phiP, MatrixDouble &Stiffness){
+    const int ndofU = matB.cols();
+    const int nphiP = phiP.size();
+    const Eigen::Matrix<REAL,NSTRAIN,NSTRAIN> D = D6;
 
+    // A = B^T D B WJ
+    TStrainMatrix DBWJ = (D * matB) * WJ;
+    Stiffness.topLeftCorner(ndofU, ndofU).noalias() += matB.transpose() * DBWJ;
+
+    // C = B^T m phiP^T WJ in the upper-right block and its transpose in the lower-left block
+    TStrainRow divB = matB.row(0) * WJ;
+    for (int d = 1; d < dim; d++) divB += matB.row(d) * WJ;
+    Stiffness.block(0, ndofU, ndofU, nphiP).noalias() += divB.transpose() * phiP.transpose();
+    Stiffness.block(ndofU, 0, nphiP, ndofU).noalias() += phiP * divB;
+
+    // V = -phiP phiP^T WJ / K
+    Stiffness.block(ndofU, ndofU, nphiP, nphiP).noalias() -= (WJ / bulk) * (phiP * phiP.transpose());
+}
+}
+
+void MixedElasticity::ComputeStiffness(int &index, std::vector<IntPointData *> &data, MatrixDouble &Stiffness){
 
     REAL WJ = data[0]->fWeight * data[0]->fJacA0;
     const int nphiU = data[0]->fPhi.size();
-    const int nphiP = data[1]->fPhi.size();
     const int ndofU = fDimension*nphiU;
     if (ndofU > kMaxStrainCols){
         std::cout << "MixedElasticity::ComputeStiffness: increase kMaxStrainCols (DenseEigen.h)\n";
         PanicButton();
     }
-
-    // B (3 x 2nphiU) on the stack
-    StrainMatrix2D matB(3, ndofU);
-    matB.setZero();
-    for (int j = 0; j < nphiU; j++){
-        matB(0,2*j  ) = data[0]->fDPhiX0(0,j);
-        matB(1,2*j+1) = data[0]->fDPhiX0(1,j);
-        matB(2,2*j  ) = data[0]->fDPhiX0(1,j);
-        matB(2,2*j+1) = data[0]->fDPhiX0(0,j);
-    }
-
-    const Matrix3R D = fConstitutiveMatrix;
+    const MatrixDouble &dphi = data[0]->fDPhiX0;
     const VecDouble &phiP = data[1]->fPhi;
 
-    // A = B^T D B WJ
-    StrainMatrix2D DBWJ = (D * matB) * WJ;
-    Stiffness.topLeftCorner(ndofU, ndofU).noalias() += matB.transpose() * DBWJ;
-
-    // C = B^T m phiP^T WJ, with m = (1,1,0): B^T m = row0 + row1 of B (div of the
-    // shape functions). C goes to the upper-right block and its transpose to the
-    // lower-left block.
-    StrainRow2D divB = (matB.row(0) + matB.row(1)) * WJ;
-    Stiffness.block(0, ndofU, ndofU, nphiP).noalias() += divB.transpose() * phiP.transpose();
-    Stiffness.block(ndofU, 0, nphiP, ndofU).noalias() += phiP * divB;
-
-    // V = -phiP phiP^T WJ / K
-    Stiffness.block(ndofU, ndofU, nphiP, nphiP).noalias() -= (WJ / fBulkModulus) * (phiP * phiP.transpose());
-
-    // std::cout << "Stiffness =\n"<< Stiffness << std::endl;
+    if (fDimension == 2){
+        // B (3 x 2nphiU): (xx, yy, xy)
+        StrainMatrix2D matB(3, ndofU);
+        matB.setZero();
+        for (int j = 0; j < nphiU; j++){
+            matB(0,2*j  ) = dphi(0,j);
+            matB(1,2*j+1) = dphi(1,j);
+            matB(2,2*j  ) = dphi(1,j);
+            matB(2,2*j+1) = dphi(0,j);
+        }
+        MixedStiffness<3,StrainMatrix2D,StrainRow2D>(2, WJ, fBulkModulus, fConstitutiveMatrix, matB, phiP, Stiffness);
+    } else {
+        // B (6 x 3nphiU): (xx, yy, zz, yz, xz, xy), the ordering of Elasticity3D
+        StrainMatrix3D matB(6, ndofU);
+        matB.setZero();
+        for (int j = 0; j < nphiU; j++){
+            matB(0,3*j  ) = dphi(0,j);
+            matB(1,3*j+1) = dphi(1,j);
+            matB(2,3*j+2) = dphi(2,j);
+            matB(3,3*j+1) = dphi(2,j);
+            matB(3,3*j+2) = dphi(1,j);
+            matB(4,3*j  ) = dphi(2,j);
+            matB(4,3*j+2) = dphi(0,j);
+            matB(5,3*j  ) = dphi(1,j);
+            matB(5,3*j+1) = dphi(0,j);
+        }
+        typedef Eigen::Matrix<REAL, 1, Eigen::Dynamic, Eigen::RowMajor, 1, kMaxStrainCols> StrainRow3D;
+        MixedStiffness<6,StrainMatrix3D,StrainRow3D>(3, WJ, fBulkModulus, fConstitutiveMatrix, matB, phiP, Stiffness);
+    }
 }
 
 void MixedElasticity::ComputeResidual(int &index, std::vector<IntPointData *> &data, VecDouble &Rhs){
@@ -119,13 +148,10 @@ void MixedElasticity::ComputeResidual(int &index, std::vector<IntPointData *> &d
 
     // Rhs -= matB.transpose() * stress * WJ;
 
+    //Body force
     for (int i = nphiU; i--; ){
-        REAL shapeFi = data[0]->fPhi[i];
-        //Body force
-        REAL Fx = forcingF[0] * shapeFi;
-        REAL Fy = forcingF[1] * shapeFi;
-        Rhs[2*i  ] += Fx * WJ;
-        Rhs[2*i+1] += Fy * WJ;
+        const REAL phiWJ = data[0]->fPhi[i] * WJ;
+        for (int d = 0; d < fDimension; d++) Rhs[fDimension*i + d] += forcingF[d] * phiWJ;
     };
 
     
@@ -144,32 +170,35 @@ void MixedElasticity::ComputeError(std::vector<IntPointData *> &data, VecDouble 
         std::cout << "Provide an exact solution." << std::endl;
         PanicButton();
     }
+    const int dim = fDimension;
+    REAL divEx = 0.;
+    for (int d = 0; d < dim; d++) divEx += DuExact(d,d);
     // p = K \div \cdot u, K=bulkModulus
-    pExact = fBulkModulus * (DuExact(0,0)+DuExact(1,1));
+    pExact = fBulkModulus * divEx;
     REAL WJ = data[0]->fWeight * data[0]->fJacA0;
 
-
     //L2 displacement
-    errors[0] += ((uExact[0]-data[0]->fSol[0])*(uExact[0]-data[0]->fSol[0]) + 
-                  (uExact[1]-data[0]->fSol[1])*(uExact[1]-data[0]->fSol[1]))
-                  * WJ ;
+    REAL L2 = 0.;
+    for (int d = 0; d < dim; d++) L2 += (uExact[d]-data[0]->fSol[d])*(uExact[d]-data[0]->fSol[d]);
+    errors[0] += L2 * WJ;
 
     //L2 Pressure
     errors[1] += ((pExact-data[1]->fSol[0])*(pExact-data[1]->fSol[0])) * WJ;
 
-    const REAL divEx = DuExact(0,0) + DuExact(1,1);
-
     // H1 (semi-norma) de u
     REAL semiH1 = 0.;
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) {
+    REAL divh = 0.;
+    for (int i = 0; i < dim; i++){
+        divh += data[0]->fDSolDx(i,i);
+        for (int j = 0; j < dim; j++) {
             REAL d = data[0]->fDSolDx(i,j) - DuExact(i,j);
             semiH1 += d*d;
         }
+    }
     errors[2] += semiH1 * WJ;
 
     // div(u)
-    REAL dDiv = (data[0]->fDSolDx(0,0) + data[0]->fDSolDx(1,1)) - divEx;
+    REAL dDiv = divh - divEx;
     errors[3] += dDiv*dDiv * WJ;
 
     // VecDouble exactStrain(3);
@@ -270,7 +299,7 @@ void MixedElasticity::Solution(std::vector<IntPointData *> &data, int var, VecDo
     if (var == 1){
         Sol[0] = data[0]->fSol[0];
         Sol[1] = data[0]->fSol[1];
-        Sol[2] = 0.;
+        Sol[2] = fDimension == 3 ? data[0]->fSol[2] : 0.;
         return;
     };
 
@@ -345,13 +374,16 @@ void MixedElasticity::Solution(std::vector<IntPointData *> &data, int var, VecDo
 
     VecDouble disp(fDimension);
     MatrixDouble gradDisp(fDimension,3);
+    forcingF.setZero();
+    disp.setZero();
+    gradDisp.setZero();
     if (fExactSol) fExactSol(x_,disp,gradDisp);
 
     //Exact Displacement
     if (var == 8){
         Sol[0] = disp[0];
         Sol[1] = disp[1];
-        Sol[2] = 0.;
+        Sol[2] = fDimension == 3 ? disp[2] : 0.;
         return;
     };
     
@@ -423,7 +455,7 @@ void MixedElasticity::Solution(std::vector<IntPointData *> &data, int var, VecDo
     if (var == 15){
         Sol[0] = forcingF[0];
         Sol[1] = forcingF[1];
-        Sol[2] = 0.;
+        Sol[2] = fDimension == 3 ? forcingF[2] : 0.;
         return;
     };
 
@@ -526,7 +558,9 @@ void MixedElasticity::Solution(std::vector<IntPointData *> &data, int var, VecDo
 
     //ExactP
     if (var == 22){
-        Sol[0] =  fBulkModulus * (gradDisp(0,0)+gradDisp(1,1));;
+        REAL div = 0.;
+        for (int d = 0; d < fDimension; d++) div += gradDisp(d,d);
+        Sol[0] = fBulkModulus * div;
         return;
     }
 };

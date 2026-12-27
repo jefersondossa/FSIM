@@ -15,7 +15,9 @@ find_program(GMSH_EXECUTABLE gmsh)
 if (GMSH_EXECUTABLE)
   add_unit_test(testElasticity2D testElasticity2D.cpp)
   add_unit_test(testElasticity3D testElasticity3D.cpp)
-  foreach(target testElasticity2D testElasticity3D)
+  # Mixed u-p formulation (MixedElasticity), lowest order Taylor-Hood elements, 2D and 3D
+  add_unit_test(testMixedElasticity testMixedElasticity.cpp)
+  foreach(target testElasticity2D testElasticity3D testMixedElasticity)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Poisson)
     target_compile_definitions(${target} PRIVATE
       GMSH_EXECUTABLE="${GMSH_EXECUTABLE}"
@@ -23,5 +25,5 @@ if (GMSH_EXECUTABLE)
       POISSON_MESH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
   endforeach()
 else()
-  message(WARNING "gmsh not found: testElasticity2D and testElasticity3D will not be built")
+  message(WARNING "gmsh not found: testElasticity2D, testElasticity3D and testMixedElasticity will not be built")
 endif()

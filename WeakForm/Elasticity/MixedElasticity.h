@@ -3,7 +3,8 @@
 
 #include "WeakForm.h"
 
-/// @brief Implements the linear (Hooke's law) 2D elasticity problem
+/// @brief Mixed displacement-pressure (u-p) linear elasticity, 2D (plane strain) and 3D:
+/// sigma = 2G dev(eps(u)) + p I, with div(u) - p/K = 0
 class MixedElasticity : public WeakForm{
 protected:
     // Young modulus
