@@ -4,6 +4,8 @@
 #include <Poisson.h>
 #include <catch2/catch.hpp>
 #include "PoissonConvergenceTools.h"
+#include "VTUGenerator.h"
+#include <string>
 
 // -Laplacian(u) = f on [0,1]x[0,1], u = 0 on the boundary.
 // The solution is not polynomial, so no finite element space reproduces it
@@ -47,7 +49,7 @@ void InsertPoissonMaterials2D(CompMesh *cmesh){
 /// @param approx EIsoparametric: the approximation follows the geometric element (order only
 ///               sets the integration rule, 2p+2); EHierarquic: hierarchical shape functions
 ///               of degree order on top of a linear geometric mesh
-VecDouble SolveProblem2D(GeoMesh *gmesh, int order, ApproxType approx){
+VecDouble SolveProblem2D(GeoMesh *gmesh, int order, ApproxType approx, int ndiv, bool quad){
     CompMesh * cmesh = new CompMesh(gmesh,approx);
     cmesh->Dimension() = 2;
     cmesh->SetDefaultOrder(order);
@@ -56,6 +58,14 @@ VecDouble SolveProblem2D(GeoMesh *gmesh, int order, ApproxType approx){
 
     LinearAnalysis an(cmesh,SolverType::ELDLt);
     an.Run();
+
+    std::vector<std::string> ScalarNames, VectorNames;
+    ScalarNames = {"Solution","ExactSolution"};
+    VectorNames = {"Derivative","ExactDerivative"};
+
+    std::string filename = "resPoisson2D_"+  std::to_string(quad) + "_" + std::to_string(static_cast<int>(approx)) + "_" + std::to_string(order) + "_" + std::to_string(ndiv); 
+    // VTUGenerator::PrintResults(cmesh,filename,ScalarNames,VectorNames); 
+
 
     VecDouble errors(3);
     an.PostProcessError(errors);
@@ -75,7 +85,7 @@ void CheckConvergence2D(bool quad, int order, const std::vector<int> &ndivs,
         GeoMesh * gmesh = new GeoMesh();
         GmshTools::Read(*gmesh, mesh);
 
-        VecDouble errors = SolveProblem2D(gmesh, order, approx);
+        VecDouble errors = SolveProblem2D(gmesh, order, approx, ndiv, quad);
         h.push_back(1./ndiv);
         errL2.push_back(errors[0]);
         errH1.push_back(errors[2]);

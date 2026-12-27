@@ -96,6 +96,9 @@ int Poisson::NSolutionVariables(int var) const{
 
 void Poisson::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
+    // Components that are not computed (e.g. z in 2D) must not be left uninitialized
+    Sol.setZero();
+
     //Solution
     if (var == 1){
         Sol[0] = data.fSol[0];
@@ -104,11 +107,8 @@ void Poisson::Solution(IntPointData &data, int var, VecDouble &Sol) {
 
     //Derivative
     if (var == 2){
-        // only the first column of fAxes0 * fDSolDx^T is used (fAxes0 is 3 x dim)
-        const SmallVecR aux = data.fAxes0 * data.fDSolDx.row(0).transpose();
-        Sol[0] = aux(0);
-        if (fDimension > 1) Sol[1] = aux(1);
-        if (fDimension == 3) Sol[2] = aux(2);
+        const int eldim = data.fAxes0.cols();
+        for (int d = 0; d < eldim; d++) Sol[d] = data.fDSolDx(0,d);
         return;
     };
 

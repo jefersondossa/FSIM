@@ -765,8 +765,18 @@ GeoElement* InsertElement(GeoMesh * gmesh, int & physical_identifier, int & el_t
             break;
         }
         case 12:
-        {   // Quadratic Hexahedron (27 nodes, gmsh ordering)
-            gel = new GeoElementT<ShapeHexahedronQua>(el_identifier,Topology,gmesh,physical_identifier);
+        {   // Quadratic Hexahedron (27 nodes)
+            // ShapeHexahedronQua uses the VTK (VTK_TRIQUADRATIC_HEXAHEDRON) node order:
+            //   edges 0-1, 1-2, 2-3, 3-0, 4-5, 5-6, 6-7, 7-4, 0-4, 1-5, 2-6, 3-7,
+            //   faces x=-1, x=+1, y=-1, y=+1, z=-1, z=+1, centre.
+            // Gmsh: edges 0-1, 0-3, 0-4, 1-2, 1-5, 2-3, 2-6, 3-7, 4-5, 4-7, 5-6, 6-7,
+            //   faces z=-1, y=-1, x=-1, x=+1, y=+1, z=+1, centre.
+            static const int gmshToVTK[27] = {0,1,2,3,4,5,6,7,
+                                              8,11,13,9, 16,18,19,17, 10,12,14,15,
+                                              22,23,21,24,20,25, 26};
+            VecInt Topology2(27);
+            for (int i = 0; i < 27; i++) Topology2[i] = Topology[gmshToVTK[i]];
+            gel = new GeoElementT<ShapeHexahedronQua>(el_identifier,Topology2,gmesh,physical_identifier);
             gel->PrintType() = 29;
             break;
         }
@@ -825,32 +835,14 @@ GeoElement* InsertElement(GeoMesh * gmesh, int & physical_identifier, int & el_t
         }
         case 29:
         {   // Cubic Tetrahedron
+            // ShapeTetrahedronCub uses the VTK (VTK_LAGRANGE_TETRAHEDRON) node order:
+            //   edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3 (nodes from the first to the second vertex),
+            //   faces (0,1,3), (1,2,3), (0,2,3), (0,1,2).
+            // Gmsh numbers the edges 3-0, 3-2, 3-1 from vertex 3 and the faces
+            // (0,1,2), (0,1,3), (0,2,3), (1,2,3).
+            static const int gmshToVTK[20] = {0,1,2,3, 4,5, 6,7, 8,9, 11,10, 15,14, 13,12, 17,19,18,16};
             VecInt Topology2(20);
-            // Vértices do tetraedro
-            Topology2[0]  = Topology[1];
-            Topology2[1]  = Topology[3];
-            Topology2[2]  = Topology[2];
-            Topology2[3]  = Topology[0];
-
-            // Nós das arestas
-            Topology2[4]  = Topology[15];
-            Topology2[5]  = Topology[14];
-            Topology2[6]  = Topology[4];
-            Topology2[7]  = Topology[5];
-            Topology2[8]  = Topology[13];
-            Topology2[9]  = Topology[12];
-            Topology2[10] = Topology[7];
-            Topology2[11] = Topology[6];
-            Topology2[12] = Topology[11];
-            Topology2[13] = Topology[10];
-            Topology2[14] = Topology[9];
-            Topology2[15] = Topology[8];
-
-            // Nós das faces
-            Topology2[16] = Topology[17];
-            Topology2[17] = Topology[18];
-            Topology2[18] = Topology[16];
-            Topology2[19] = Topology[19];
+            for (int i = 0; i < 20; i++) Topology2[i] = Topology[gmshToVTK[i]];
             gel = new GeoElementT<ShapeTetrahedronCub>(el_identifier,Topology2,gmesh,physical_identifier);
             gel->PrintType() = 71;
             break;

@@ -3,7 +3,8 @@
 
 #include "DataTypes.h"
 #include "IntRuleHexahedron.h"
-/// Quadratic (27-node, triquadratic) hexahedron with the node ordering of gmsh (element type 12):
+/// Quadratic (27-node, triquadratic) hexahedron with the node ordering of VTK (VTK_TRIQUADRATIC_HEXAHEDRON,
+/// cell type 29); GmshTools permutes the gmsh element type 12 into this order:
 /// 8 corners, 12 edge mid-nodes, 6 face centres and the element centre.
 class ShapeHexahedronQua{
 public:

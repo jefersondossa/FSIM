@@ -10,12 +10,13 @@ const int ShapeHexahedronQua::NVolumes;
 const ElementType ShapeHexahedronQua::ElType;
 
 namespace {
-// Reference coordinates of the nodes, in the gmsh ordering of the 27-node hexahedron
+// Reference coordinates of the nodes, in the VTK ordering of the 27-node hexahedron
 const int kNode[27][3] = {
     {-1,-1,-1},{ 1,-1,-1},{ 1, 1,-1},{-1, 1,-1},{-1,-1, 1},{ 1,-1, 1},{ 1, 1, 1},{-1, 1, 1}, // corners
-    { 0,-1,-1},{-1, 0,-1},{-1,-1, 0},{ 1, 0,-1},{ 1,-1, 0},{ 0, 1,-1},                       // edges
-    { 1, 1, 0},{-1, 1, 0},{ 0,-1, 1},{-1, 0, 1},{ 1, 0, 1},{ 0, 1, 1},
-    { 0, 0,-1},{ 0,-1, 0},{-1, 0, 0},{ 1, 0, 0},{ 0, 1, 0},{ 0, 0, 1},                       // faces
+    { 0,-1,-1},{ 1, 0,-1},{ 0, 1,-1},{-1, 0,-1},                                             // edges z=-1
+    { 0,-1, 1},{ 1, 0, 1},{ 0, 1, 1},{-1, 0, 1},                                             // edges z=+1
+    {-1,-1, 0},{ 1,-1, 0},{ 1, 1, 0},{-1, 1, 0},                                             // vertical edges
+    {-1, 0, 0},{ 1, 0, 0},{ 0,-1, 0},{ 0, 1, 0},{ 0, 0,-1},{ 0, 0, 1},                       // faces
     { 0, 0, 0}};                                                                             // centre
 
 // 1D quadratic Lagrange functions on the nodes -1, 0, 1 and their derivatives

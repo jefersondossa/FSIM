@@ -4,6 +4,7 @@
 #include <Poisson.h>
 #include <catch2/catch.hpp>
 #include "PoissonConvergenceTools.h"
+#include "VTUGenerator.h"
 
 // -Laplacian(u) = f on [0,1]^3, u = 0 on the boundary.
 auto exactSol3D = [](const VecDouble &coord, VecDouble &u, MatrixDouble &gradU){
@@ -30,7 +31,7 @@ const int kVolumeId = 14;
 const int kBoundaryId = 13;
 
 /// Solves the problem on the mesh and returns the errors {L2, H1 seminorm, H1}
-VecDouble SolveProblem3D(GeoMesh *gmesh, int order, ApproxType approx){
+VecDouble SolveProblem3D(GeoMesh *gmesh, int order, ApproxType approx, int ndiv, bool hexa){
     CompMesh * cmesh = new CompMesh(gmesh,approx);
     cmesh->Dimension() = 3;
     // Hierarchical spaces take the order from here; isoparametric shapes ignore it
@@ -54,6 +55,14 @@ VecDouble SolveProblem3D(GeoMesh *gmesh, int order, ApproxType approx){
     LinearAnalysis an(cmesh,SolverType::ELDLt);
     an.Run();
 
+    std::vector<std::string> ScalarNames, VectorNames;
+    ScalarNames = {"Solution","ExactSolution"};
+    VectorNames = {"Derivative","ExactDerivative"};
+
+    std::string filename = "resPoisson3D_"+  std::to_string(hexa) + "_" + std::to_string(static_cast<int>(approx)) + "_" + std::to_string(order) + "_" + std::to_string(ndiv); 
+    // VTUGenerator::PrintResults(cmesh,filename,ScalarNames,VectorNames); 
+
+
     VecDouble errors(3);
     an.PostProcessError(errors);
     return errors;
@@ -71,7 +80,7 @@ void CheckConvergence3D(bool hexa, int order, const std::vector<int> &ndivs,
         GeoMesh * gmesh = new GeoMesh();
         GmshTools::Read(*gmesh, mesh);
 
-        VecDouble errors = SolveProblem3D(gmesh, order, approx);
+        VecDouble errors = SolveProblem3D(gmesh, order, approx, ndiv, hexa);
         h.push_back(1./ndiv);
         errL2.push_back(errors[0]);
         errH1.push_back(errors[2]);
