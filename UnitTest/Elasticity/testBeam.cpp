@@ -16,7 +16,7 @@ int main()
 {
     //Geometric Mesh
     GeoMesh * gmesh = new GeoMesh();
-    GmshTools::Read(*gmesh,"../../UnitTest/viga.msh");
+    GmshTools::Read(*gmesh,ELASTICITY_DATA_DIR "/viga.msh");
     gmesh->Print("gmesh.txt");
 
     CompMesh* cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);

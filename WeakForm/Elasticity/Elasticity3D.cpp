@@ -124,44 +124,45 @@ void Elasticity3D::ComputeResidual(int &index, IntPointData &data, VecDouble &Rh
 };
 
 void Elasticity3D::ComputeError(IntPointData &data, VecDouble &errors){
+    // Same layout as Elasticity2D: {L2 displacement, energy norm, L2 stress, H1 seminorm}
+    // (squared; Analysis::PostProcessError takes the square roots)
     errors.resize(4);
-    PanicButton();
+
     VecDouble uExact(fDimension);
-    MatrixDouble DuExact(fDimension,fDimension);
+    MatrixDouble DuExact(fDimension,fDimension); // DuExact(i,j) = du_i/dx_j
+    uExact.setZero();
+    DuExact.setZero();
     VecDouble x_ = data.fX;
     fExactSol(x_,uExact,DuExact);
 
+    const REAL WJ = data.fWeight*data.fJacA0;
+
     //L2 displacement
-    errors[0] += ((uExact[0]-data.fSol[0])*(uExact[0]-data.fSol[0]) + 
-                  (uExact[1]-data.fSol[1])*(uExact[1]-data.fSol[1]))
-                  * data.fWeight * data.fJacA0 ;
+    REAL L2 = 0.;
+    for (int i = 0; i < 3; i++) L2 += (uExact[i]-data.fSol[i])*(uExact[i]-data.fSol[i]);
+    errors[0] += L2 * WJ;
 
-    VecDouble exactStrain(3);
-    exactStrain(0) = DuExact(0,0);
-    exactStrain(1) = DuExact(1,1);
-    exactStrain(2) = 0.5 * (DuExact(1,0) + DuExact(0,1));
-    auto exactStress = fConstitutiveMatrix * exactStrain;
-
-    VecDouble StrainMEF(3);
-    StrainMEF(0) = data.fDSolDx(0,0);
-    StrainMEF(1) = data.fDSolDx(1,1);
-    StrainMEF(2) = 0.5 * (data.fDSolDx(1,0) + data.fDSolDx(0,1));
-    auto StressMEF = fConstitutiveMatrix * StrainMEF;
-
-    REAL sigx = StressMEF[0] - exactStress[0];
-    REAL sigy = StressMEF[1] - exactStress[1];
-    REAL sigxy = StressMEF[2] - exactStress[2];
+    // Strain error in Voigt notation (xx, yy, zz, yz, xz, xy) with engineering shear strains,
+    // the ordering of the B matrix and of fConstitutiveMatrix
+    const MatrixDouble dGrad = data.fDSolDx.topLeftCorner(3,3) - DuExact;
+    Vector6R dStrain;
+    dStrain[0] = dGrad(0,0);
+    dStrain[1] = dGrad(1,1);
+    dStrain[2] = dGrad(2,2);
+    dStrain[3] = dGrad(1,2) + dGrad(2,1);
+    dStrain[4] = dGrad(0,2) + dGrad(2,0);
+    dStrain[5] = dGrad(0,1) + dGrad(1,0);
+    const Matrix6R D = fConstitutiveMatrix;
+    const Vector6R dStress = D * dStrain;
 
     // Energy norm
-    errors[1] = (sigx*(StrainMEF[0]-exactStrain[0])+sigy*(StrainMEF[1]-exactStrain[1])+2.*sigxy*(StrainMEF[2]-exactStrain[2]));
-	
-	// erro em norma L2 em tensoes
-    errors[2] = sigx*sigx + sigy*sigy + 2.*sigxy*sigxy;
-    
-	// erro estimado na norma H1
-    REAL SemiH1 =0.;
-    for(int i = 0; i < 2; i++) for(int j = 0; j < 2; j++) SemiH1 += (data.fDSolDx(i,j) - DuExact(i,j)) * (data.fDSolDx(i,j) - DuExact(i,j));
-	errors[3] = errors[0] + SemiH1;
+    errors[1] += dStress.dot(dStrain) * WJ;
+
+    // L2 norm of the stress error (the shear components appear twice in sigma:sigma)
+    errors[2] += (dStress.head<3>().squaredNorm() + 2.*dStress.tail<3>().squaredNorm()) * WJ;
+
+    // H1 seminorm
+    errors[3] += dGrad.squaredNorm() * WJ;
 }
 
 int Elasticity3D::VariableIndex(const std::string &name) const{

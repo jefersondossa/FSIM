@@ -3,48 +3,52 @@
 #include <GmshTools.h>
 #include <VTUGenerator.h>
 #include <L2Projection.h>
-#include <ElasticTruss.h>
+#include <LinearFrame.h>
 #include <memory>
 
+//Carga Distribuída
 auto forcing = [](const VecDouble &coord, VecDouble &force){
     const auto &x=coord[0];
     const auto &y=coord[1];
-    force[1] = -5000.;
+    force[1] = -5000;
+};
+
+//Carga Concentrada
+auto forcing_concentrate = [](const VecDouble &coord, VecDouble &force){
+    const auto &x=coord[0];
+    const auto &y=coord[1];
     force[0] = 10000;
 };
 
 int main()
 {
-    //Geometric Mesh
+    //Malha geométrica (arquivo .msh)
     GeoMesh * gmesh = new GeoMesh();
-    GmshTools::Read(*gmesh,"../../UnitTest/trelica1.msh");
+    GmshTools::Read(*gmesh,ELASTICITY_DATA_DIR "/portico2.msh");
     gmesh->Print("gmesh.txt");
 
     CompMesh* cmesh = new CompMesh(gmesh,ApproxType::EIsoparametric);
     cmesh->Dimension() = 1;
 
-    ElasticTruss * matelas = new ElasticTruss(11,2,100000e6,7.8540e-05);
+    LinearFrame * matelas = new LinearFrame(2,1e11,8.333333e-02, 1.);
+    matelas->SetForcingFunction(forcing);
     cmesh->InsertMaterial(matelas);
 
-    //BC
-    MatrixDouble val1(2,2);
+    // BC
+    MatrixDouble val1(3,3);
     val1.setZero();
-    VecDouble val2(2);
+    VecDouble val2(3);
     val2.setZero();
-    //Apoio fixo
-    L2Projection * matbc1 = new L2Projection(8,0,BoundaryConditionType::kDirichlet,val1,val2);
 
-    //Apoio móvel
-    val2[0]=1.;
-    L2Projection * matbc2 = new L2Projection(9,0,BoundaryConditionType::kDirectionalHomogeneousDirichlet,val1,val2);
-    
-    //Forca
-    L2Projection * matbc3 = new L2Projection(10,0,BoundaryConditionType::kNeumann,val1,val2);
-    matbc3->SetForcingFunction(forcing);
+    // Engaste
+    L2Projection * matbc1 = new L2Projection(1,0,BoundaryConditionType::kDirichlet,val1,val2);
+
+    // Força concentrada
+    L2Projection * matbc2 = new L2Projection(3,0,BoundaryConditionType::kNeumann,val1,val2);
+    matbc2->SetForcingFunction(forcing_concentrate);
 
     cmesh->InsertMaterial(matbc1);
     cmesh->InsertMaterial(matbc2);
-    cmesh->InsertMaterial(matbc3);
  
     cmesh->AutoBuild();
     cmesh->Print("cmesh.txt");
@@ -53,7 +57,7 @@ int main()
    
     std::vector<std::string> ScalarNames, VectorNames;
     VectorNames = {"Displacement"};
-    ScalarNames = {"Stress","Strain","AxialForce"};
+    // ScalarNames = {"Stress","Strain","AxialForce"};
     an.Run();
 
     an.PrintGlobalMatrix();
@@ -62,7 +66,7 @@ int main()
 
     //Put a check criterion here.
 
-    VTUGenerator::PrintResultsHierarquic(cmesh,"resultTruss",ScalarNames,VectorNames); 
+    VTUGenerator::PrintResultsHierarquic(cmesh,"resultFrame",ScalarNames,VectorNames); 
 
     return 0;
 }

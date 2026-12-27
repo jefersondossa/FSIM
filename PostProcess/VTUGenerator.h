@@ -8,6 +8,9 @@
 #include "GraphMesh.h"
 
 namespace VTUGenerator{
+    /// Element-wise field written to the .vtu file. data holds either one value per printed
+    /// cell (in the order of the cells) or one value per element of the computational mesh
+    /// (indexed like CompMesh::ElementVec()).
     struct CustomCellField {
         std::string name;
         std::vector<double> data;

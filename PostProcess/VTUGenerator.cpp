@@ -1,5 +1,29 @@
 #include "VTUGenerator.h"
 
+namespace {
+/// Writes a custom cell field, one value per cell of the graph mesh. The field may hold one
+/// value per printed cell (in the order of the cells) or one value per element of the
+/// computational mesh (indexed like cmesh->ElementVec()).
+void WriteCustomCellField(std::fstream &output_v, const VTUGenerator::CustomCellField &field,
+                          CompMesh *cmesh, GraphMesh *graphmesh){
+    const int ncells = graphmesh->NElements();
+    const bool perCell = field.data.size() == (size_t) ncells;
+    const bool perElement = field.data.size() == (size_t) cmesh->NElements();
+    if (!perCell && !perElement){
+        std::cout << "VTUGenerator: custom field " << field.name << " has " << field.data.size()
+                  << " values, but there are " << ncells << " cells and " << cmesh->NElements()
+                  << " mesh elements\n";
+        PanicButton();
+    }
+    output_v <<"      <DataArray type=\"Float64\" NumberOfComponents=\"1\" "
+             << "Name=\""<< field.name <<"\" format=\"ascii\">" << std::endl;
+    for (int i = 0; i < ncells; i++){
+        output_v << field.data[perCell ? i : graphmesh->GraphElementToMeshElement(i)] << std::endl;
+    }
+    output_v << "      </DataArray> " << std::endl;
+}
+}
+
 
 void VTUGenerator::PrintResultsGraph(CompMesh *cmesh, std::string filename, std::vector<std::string> &scalnames, std::vector<std::string> &vecnames, int step){
 
@@ -74,12 +98,15 @@ void VTUGenerator::PrintResultsGraph(CompMesh *cmesh, std::string filename, std:
     std::map<int,std::vector<VecDouble>> scalSol;
     std::map<int,std::vector<VecDouble>> vectSol;
     // std::vector<std::vector<VecDouble,scalnames.size()>,graphmesh->NNodes()> scalSol;
+    // Graph cells skip the lower dimensional (boundary) elements, so cell iel is the mesh
+    // element GraphElementToMeshElement(iel), not ElementVec()[iel]
     for (int iel = 0; iel < graphmesh->NElements(); iel++){
-        auto compel = cmesh->ElementVec()[iel];
+        auto compel = cmesh->ElementVec()[graphmesh->GraphElementToMeshElement(iel)];
         auto graphconnect = graphmesh->Connect(iel);
         if (compel->Dimension() != cmesh->Dimension()) continue;
 
-        for (int inode = 0; inode < compel->Reference()->NCornerNodes(); inode++){
+        // every node of the cell (not only the corners) needs a value
+        for (int inode = 0; inode < compel->Reference()->NGeometricNodes(); inode++){
             auto xparametric = compel->Reference()->NodeCoord(inode);
             compel->IntegrationData().fAdimCoord = xparametric;
             if (!compel->IntegrationData().fNeedsSol || !compel->IntegrationData().fNeedsDSol){
@@ -107,17 +134,6 @@ void VTUGenerator::PrintResultsGraph(CompMesh *cmesh, std::string filename, std:
                 compel->Solution(varindex,Sol);
                 vectSol[graphconnect[inode]].push_back(Sol);
             }
-        }
-    }
-    for (int iel = 0; iel < graphmesh->NElements(); iel++){
-        auto compel = cmesh->ElementVec()[iel];
-        if (compel->Dimension() == cmesh->Dimension()) continue;
-        auto graphconnect = graphmesh->Connect(iel);
-        for (int i = 0; i < graphconnect.size(); i++){
-            auto meshnode = graphmesh->GraphNodeToMeshNode(graphconnect[i]);
-            auto graphnode = graphmesh->MeshNodeToGraphNode(meshnode);
-            scalSol[graphconnect[i]] = scalSol[graphnode];
-            vectSol[graphconnect[i]] = vectSol[graphnode];
         }
     }
     
@@ -161,7 +177,7 @@ void VTUGenerator::PrintResultsGraph(CompMesh *cmesh, std::string filename, std:
     output_v <<"      <DataArray type=\"Float64\" NumberOfComponents=\"1\" "
                 << "Name=\"Material\" format=\"ascii\">" << std::endl;
     for (int i=0; i<graphmesh->NElements(); i++){
-        auto compel = cmesh->ElementVec()[i];
+        auto compel = cmesh->ElementVec()[graphmesh->GraphElementToMeshElement(i)];
         int matid = compel->GetWeakForm()->Id();
         output_v << matid << std::endl;
     };
@@ -394,16 +410,7 @@ void VTUGenerator::PrintResultsIsoparametric(CompMesh *cmesh, std::string filena
     output_v << "      </DataArray> " << std::endl;
 
     for(const auto& custom_cell_field : custom_cel_fields) {
-        if(custom_cell_field.data.size() != elsToPrint.size()) {
-            // Custom field does not apply to all elements!
-            PanicButton();
-        }
-        output_v <<"      <DataArray type=\"Float64\" NumberOfComponents=\"1\" "
-                << "Name=\""<< custom_cell_field.name <<"\" format=\"ascii\">" << std::endl;
-        for (auto i : elsToPrint){
-            output_v << custom_cell_field.data[i] << std::endl;
-        };
-        output_v << "      </DataArray> " << std::endl;
+        WriteCustomCellField(output_v, custom_cell_field, cmesh, graphmesh);
     }
     
     output_v << "    </CellData>" << std::endl; 
@@ -590,8 +597,10 @@ void VTUGenerator::PrintResultsHierarquic(CompMesh *cmesh, std::string filename,
     //Some element wise result
     output_v <<"      <DataArray type=\"Float64\" NumberOfComponents=\"1\" "
                 << "Name=\"Material\" format=\"ascii\">" << std::endl;
+    // Graph cells skip the lower dimensional (boundary) elements, so cell i is the mesh
+    // element GraphElementToMeshElement(i), not ElementVec()[i]
     for (int i=0; i<graphmesh->NElements(); i++){
-        auto compel = cmesh->ElementVec()[i];
+        auto compel = cmesh->ElementVec()[graphmesh->GraphElementToMeshElement(i)];
         int matid;
         if (compel->GetWeakForm() == nullptr){
             matid = -1;
@@ -603,16 +612,7 @@ void VTUGenerator::PrintResultsHierarquic(CompMesh *cmesh, std::string filename,
     output_v << "      </DataArray> " << std::endl;
 
     for(const auto& custom_cell_field : custom_cel_fields) {
-        if(custom_cell_field.data.size() != cmesh->NElements()) {
-            // Custom field does not apply to all elements!
-            PanicButton();
-        }
-        output_v <<"      <DataArray type=\"Float64\" NumberOfComponents=\"1\" "
-                << "Name=\""<< custom_cell_field.name <<"\" format=\"ascii\">" << std::endl;
-        for (int i=0; i<cmesh->NElements(); i++){
-            output_v << custom_cell_field.data[i] << std::endl;
-        };
-        output_v << "      </DataArray> " << std::endl;
+        WriteCustomCellField(output_v, custom_cell_field, cmesh, graphmesh);
     }
     
     output_v << "    </CellData>" << std::endl; 
