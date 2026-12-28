@@ -19,6 +19,26 @@ class MixedStokes : public WeakForm{
 protected:
     // Fluid dynamic viscosity
     REAL fViscosity;
+    // Density of the convective term rho ((u.grad) u, v): zero for the Stokes problem (see MixedNavierStokes)
+    REAL fConvectionDensity = 0.;
+
+    /// @brief Integration weight times the jacobian (and the Arlequin weight function)
+    REAL IntegrationWeight(int index, const IntPointData &data) const;
+
+    /// @brief Body force at the integration point
+    void ComputeForce(const IntPointData &data, SmallVecR &force) const;
+
+    /// @brief SUPG and LSIC stabilization parameters (only used with the convective term)
+    struct Stabilization {
+        REAL tSUPG = 0.;
+        REAL tLSIC = 0.;
+    };
+
+    /// @brief Stabilization parameters at the integration point (none for the Stokes problem)
+    virtual Stabilization GetStabilization(const std::vector<IntPointData *> &data) const;
+
+    /// @brief Strong momentum residual rho (u.grad) u + grad p - f, without the viscous term
+    SmallVecR StrongMomentumResidual(const std::vector<IntPointData *> &data, const SmallVecR &force) const;
 
 public:
     /// @brief Mixed Stokes weak form constructor
@@ -33,7 +53,8 @@ public:
     /// @param Stiffness element matrix: velocity dofs first, then the pressure dofs
     void ComputeStiffness(int &index, std::vector<IntPointData *> &data, MatrixDouble &Stiffness) override;
 
-    /// @brief Right hand side (body force)
+    /// @brief Residual F - K U: body force minus the internal forces of the current solution
+    /// (the right hand side of the linear problem when the solution is zero)
     void ComputeResidual(int &index, std::vector<IntPointData *> &data, VecDouble &Rhs) override;
 
     /// @brief Errors {L2 velocity, H1 seminorm velocity, L2 pressure, L2 div(velocity)} (squared)

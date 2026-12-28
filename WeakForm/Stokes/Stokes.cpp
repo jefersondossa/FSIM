@@ -11,207 +11,246 @@ Stokes::Stokes(int matid, int dim, REAL density, REAL viscosity) : WeakForm() {
 };
 
 //Stabilization parameters computation
-void Stokes::GetStabilizationParameter(int &index, IntPointData &data) {
-    int DIM = fDimension;
-    int nphi = data.fPhi.size();
-    REAL tSUGN1_ = 0.;
-    REAL tSUGN2_ = 0.;
-    REAL tSUGN3_ = 0.;
-    REAL hRGN_ = 0.;
-    REAL r[DIM] = {};
-    REAL s[DIM] = {};
-    REAL hUGN_ = 0.;
-    const MatrixDouble &dphi_dx = data.fDPhiX0;
-    tSUPG_ = 0.;  
+Stokes::StabilizationParameters Stokes::ComputeStabilization(const IntPointData &data, const PointState &state, REAL timeScale) const {
+    const int DIM = fDimension;
+    const auto dphi_dx = data.fDPhiX0.topRows(DIM);
+    const REAL tiny = 1.e-10;
 
-    REAL u__[DIM] = {};
-    REAL aux = 0.;
-    REAL aux2 = 0.;
+    const REAL uNorm = state.adv.norm();
+    REAL invTau2 = 0.;   // 1/tau^2 = 1/tau1^2 + 1/tau2^2 + 1/tau3^2
 
-    for (int i = nphi; i--; ){
-        REAL a1 = 0.;
-        for (int j = DIM; j--; ){
-            REAL ua = data.fSol(j);
-            REAL uma = 0.;
-            ua -= uma;
-            u__[j] += ua * data.fPhi[i];
-            a1 += ua*ua;
+    // advective length h_UGN = 2 / sum_a |s.grad N_a|, s = c/|c|, and tau1 = h_UGN / (2|c|)
+    if (uNorm > tiny){
+        const SmallVecR s = state.adv / uNorm;
+        const REAL sumS = (s.transpose() * dphi_dx).cwiseAbs().sum();
+        if (sumS > tiny){
+            const REAL tau1 = (2. / sumS) / (2. * uNorm);
+            invTau2 += 1. / (tau1 * tau1);
         }
+    }
 
-        // a1 = std::sqrt(a1);
-        for (int j = DIM; j--; ) r[j] += std::sqrt(a1) * dphi_dx(j,i);
-    };
+    // viscous limit tau3 = h^2 / (12 nu) (the diffusive limit of the optimal parameter of the linear
+    // elements, Brooks and Hughes), with the element length h = 2 dim / sum_k sum_a |dN_a/dx_k|, the
+    // mean of the lengths 2 / sum_a |e_k.grad N_a| along the coordinate directions (h is the element
+    // side for quadrilaterals, hexahedra and right triangles of any orientation; the length along a
+    // diagonal direction gives the element diagonal or depends on the orientation of the simplex)
+    const REAL sumAxes = dphi_dx.cwiseAbs().sum();
+    const REAL hRGN = sumAxes > tiny ? 2. * DIM / sumAxes : 2. / tiny;
+    const REAL tau3 = std::max(hRGN * hRGN / (12. * fViscosity / fDensity), tiny);
+    invTau2 += 1. / (tau3 * tau3);
 
+    if (timeScale > 0.) invTau2 += 1. / (timeScale * timeScale);
 
-    for (int j = DIM; j--; ) aux += u__[j]*u__[j];
-    REAL uNorm = std::sqrt(aux);
-
-    // for (int i = fMesh->nElNodes; i--; ){
-    //     for (int j = DIM; j--; ){
-    //         r[j] += uNorm * dphi_dx[j][i];
-    //     }
-    // }
-
-    for (int j = DIM; j--; ) aux2 += r[j]*r[j];
-    REAL rNorm = std::sqrt(aux2);
-
-    if(uNorm > 1.e-10){
-        for (int j = DIM; j--; ) s[j] = u__[j] / uNorm;
-    }else{
-        for (int j = DIM; j--; ) s[j] = 1. / std::sqrt(2.);
-    };
-
-    if (rNorm >= 1.e-10){
-        for (int j = DIM; j--; ) r[j] /= rNorm;
-    }else{
-        for (int j = DIM; j--; ) r[j] = 1. / std::sqrt(2.);
-    };
-    
-    // element lengths (Tezduyar): h = 2 / sum_a |r . grad N_a|. The absolute value must be taken
-    // for each shape function: |sum_a r . grad N_a| vanishes identically (partition of unity)
-    for (int i = nphi; i--; ){
-        REAL rr = 0., ss = 0.;
-        for (int j = DIM; j--; ){
-            rr += r[j] * dphi_dx(j,i);
-            ss += s[j] * dphi_dx(j,i);
-        }
-        hRGN_ += std::fabs(rr);
-        hUGN_ += std::fabs(ss);
-    };
-
-    if (hRGN_ >= 1.e-10){
-        hRGN_ = 2. / hRGN_;
-    }else{
-        hRGN_ = 2. / 1.e-10;
-    };
-
-    if (hUGN_ >= 1.e-10){
-        hUGN_ = 2. / hUGN_;
-    }else{
-        hUGN_ = 2. / 1.e-10;
-    };    
-
-    if (uNorm >= 1.e-10){
-        tSUGN1_ = hUGN_ / (2. * uNorm);
-    }else{
-        tSUGN1_ = hUGN_ / 2.e-10;
-    };
-              
-    tSUGN2_ =1e-1 ;//dTime_ / 2.;
-
-    tSUGN3_ = hRGN_ * hRGN_ / (4. * fViscosity / fDensity);
-   
-    if (std::fabs(tSUGN1_) <= 1.e-10) tSUGN1_ = 1.e-10;
-    if (std::fabs(tSUGN3_) <= 1.e-10) tSUGN3_ = 1.e-10;
-
-    //if(model == false) std::cout << "SUPG " << tSUGN1_ << " " << tSUGN3_ << std::endl;
-    //Computing tSUPG parameter
-    tSUPG_ = 1. / std::sqrt(1. / (tSUGN1_ * tSUGN1_) + 
-                       1. / (tSUGN2_ * tSUGN2_) + 
-                       1. / (tSUGN3_ * tSUGN3_));
-    //tSUPG_ = 0.;
-
-
-    tPSPG_ = tSUPG_;
-    tLSIC_ = tSUPG_ * uNorm * uNorm;
-    // tSUPG_ = 0.;
-    // tLSIC_ = 0.;
-
-    return;
+    StabilizationParameters tau;
+    tau.tSUPG = 1. / std::sqrt(invTau2);
+    tau.tPSPG = tau.tSUPG;
+    tau.tLSIC = tau.tSUPG * uNorm * uNorm;
+    return tau;
 };
 
-void Stokes::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
+Stokes::StabilizationParameters Stokes::GetStabilizationParameter(const IntPointData &data, const PointState &state) const {
+    return ComputeStabilization(data, state, fStabilizationTimeScale);
+}
+
+void Stokes::RequireSolution(IntPointData &data) const {
     if (!data.fNeedsDSol || !data.fNeedsSol){
         data.fNeedsDSol = true;
         data.fDSolDx.resize(fNState,fDimension);
         data.fNeedsSol = true;
         data.fSol.resize(fNState);
     }
-    int nphi = data.fPhi.size();
+}
 
-    int DIM = fDimension;
-    const MatrixDouble &dphi_dx = data.fDPhiX0;
-    GetStabilizationParameter(index, data);
+void Stokes::ComputePointState(IntPointData &data, PointState &state) const {
+    const int DIM = fDimension;
+    state.adv.setZero(DIM);
+    state.acc.setZero(DIM);
+    state.gradU = data.fDSolDx.topLeftCorner(DIM,DIM);
+    state.gradP = data.fDSolDx.row(DIM).head(DIM).transpose();
+    state.p = data.fSol[DIM];
+    state.force.setZero(DIM);
+    if (fForceFunction){
+        thread_local VecDouble forcingF;
+        forcingF.setZero(std::max(DIM,3));
+        fForceFunction(data.fX, forcingF);
+        state.force = forcingF.head(DIM);
+    }
+    state.alphaF = 1.;
+    state.massCoef = 0.;
+    state.convection = false;
+}
 
-    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+namespace {
+// Equal order (Navier-)Stokes kernels, unrolled for the dimension. Unknowns are node interleaved:
+// (u_1, ..., u_DIM, p) at each node, local dof ndof*i + k, ndof = DIM+1.
+template<int DIM>
+void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu, REAL rho, REAL tS, REAL tP, REAL tL,
+                         REAL aF, REAL massCoef, bool conv, const SmallVecR &adv, const SmallMatR &gradU,
+                         const SmallVecR &r, REAL WJ, MatrixDouble &Stiffness){
+    constexpr int ndof = DIM+1;
+    const int nphi = phi.size();
+    const Eigen::Index ld = Stiffness.outerStride();
+    REAL *S = Stiffness.data();
 
-    for (int i = nphi; i-- ; ){        
-        REAL shapeFi = data.fPhi[i];
-        for (int j = nphi; j-- ; ){
-            
-            REAL shapeFj = data.fPhi[j];
-
-            for (int k = DIM; k--;  ){
-                for (int l = DIM; l--; ){
-
-                    //Diffusion matrix
-                    REAL K = dphi_dx(l,i) * dphi_dx(k,j) * fViscosity;
-                    if (k==l) for (int m = DIM; m--; ) K += dphi_dx(m,i) * dphi_dx(m,j)* fViscosity;
-
-                    Stiffness((DIM+1)*i+k,(DIM+1)*j+l) += K * WJ;
-                }
-                //Gradient operator
-                //Divergent operator
-                REAL Q = dphi_dx(k,i) * shapeFj;
-
-                Stiffness((DIM+1)*i+k,(DIM+1)*j+DIM) += -Q * WJ;
-                Stiffness((DIM+1)*j+DIM,(DIM+1)*i+k) += Q * WJ;
+    // per node quantities: SUPG weight w_i = c.grad phi_i, test function z_i = phi_i + tS w_i,
+    // dG(i,l) = grad phi_i . du/dx_l (PSPG derivative)
+    thread_local VecDouble w, z;
+    thread_local MatrixDouble dG;
+    w.setZero(nphi);
+    dG.setZero(DIM,nphi);
+    if (conv){
+        for (int i = 0; i < nphi; i++){
+            REAL wi = 0.;
+            for (int m = 0; m < DIM; m++) wi += adv[m] * dphi(m,i);
+            w[i] = wi;
+            for (int l = 0; l < DIM; l++){
+                REAL v = 0.;
+                for (int m = 0; m < DIM; m++) v += dphi(m,i) * gradU(m,l);
+                dG(l,i) = v;
             }
-            //PSPG stabilization
-            REAL Q = 0.;
-            for (int m = DIM; m--; ) Q += dphi_dx(m,i) * dphi_dx(m,j) * tPSPG_ / fDensity;
-            Stiffness((DIM+1)*j+DIM,(DIM+1)*i+DIM) += Q * WJ;
-        };
-    };
-    
+        }
+    }
+    z = phi + tS * w;
+
+    // scaled coefficients
+    const REAL cVisc = aF * mu * WJ;          // viscous
+    const REAL cLSIC = aF * rho * tL * WJ;    // LSIC
+    const REAL cConv = aF * rho * WJ;         // convection
+    const REAL cSUPGw = aF * tS * WJ;         // derivative of the SUPG weight
+    const REAL cMass = massCoef * rho * WJ;   // mass
+    const REAL cPSPG = tP / rho * WJ;         // PSPG pressure
+    REAL Dkl[DIM][DIM], rk[DIM];
+    for (int k = 0; k < DIM; k++){
+        rk[k] = cSUPGw * r[k];
+        for (int l = 0; l < DIM; l++) Dkl[k][l] = cConv * gradU(k,l);
+    }
+
+    for (int j = 0; j < nphi; j++){
+        const REAL phj = phi[j], wj = w[j];
+        REAL dj[DIM];
+        for (int m = 0; m < DIM; m++) dj[m] = dphi(m,j);
+        REAL *colBase = S + (Eigen::Index)(ndof*j)*ld;
+
+        for (int i = 0; i < nphi; i++){
+            const REAL phi_i = phi[i], zi = z[i], wi = w[i];
+            REAL di[DIM];
+            for (int m = 0; m < DIM; m++) di[m] = dphi(m,i);
+            REAL g = 0.;
+            for (int m = 0; m < DIM; m++) g += di[m] * dj[m];
+
+            // diagonal (k == l) part: viscous Laplacian, convection c.grad du, mass
+            REAL diag = cVisc * g + cMass * zi * phj;
+            if (conv) diag += cConv * zi * wj;
+
+            const int row = ndof*i;
+            for (int l = 0; l < DIM; l++){
+                REAL *col = colBase + l*ld + row;
+                for (int k = 0; k < DIM; k++){
+                    // grad u^T viscous term and LSIC
+                    REAL v = cVisc * di[l] * dj[k] + cLSIC * di[k] * dj[l];
+                    // du.grad c (Galerkin + SUPG) and derivative of the SUPG weight
+                    if (conv) v += Dkl[k][l] * zi * phj + rk[k] * di[l] * phj;
+                    if (k == l) v += diag;
+                    col[k] += v;
+                }
+                // continuity (q, div u) and PSPG tau/rho (grad q, r)
+                REAL q = aF * WJ * phi_i * dj[l] + massCoef * tP * WJ * di[l] * phj;
+                if (conv) q += aF * tP * WJ * (di[l] * wj + dG(l,i) * phj);
+                col[DIM] += q;
+            }
+            // pressure gradient (Galerkin -(p, div v) + SUPG) and PSPG pressure
+            REAL *colP = colBase + DIM*ld + row;
+            for (int k = 0; k < DIM; k++) colP[k] += WJ * (tS * wi * dj[k] - di[k] * phj);
+            colP[DIM] += cPSPG * g;
+        }
+    }
+}
+
+template<int DIM>
+void EqualOrderResidual(const VecDouble &phi, const MatrixDouble &dphi, REAL mu, REAL rho, REAL tS, REAL tP, REAL tL,
+                        bool conv, const SmallVecR &adv, const SmallMatR &gradU, const SmallVecR &gradP,
+                        const SmallVecR &acc, const SmallVecR &force, REAL p, REAL WJ, VecDouble &Rhs){
+    constexpr int ndof = DIM+1;
+    const int nphi = phi.size();
+
+    REAL divU = 0.;
+    for (int k = 0; k < DIM; k++) divU += gradU(k,k);
+    // inertia - body force (m), strong momentum residual (r) and stress (sigma)
+    REAL m[DIM], r[DIM], sigma[DIM][DIM];
+    for (int k = 0; k < DIM; k++){
+        REAL cu = 0.;
+        for (int l = 0; l < DIM; l++) cu += gradU(k,l) * adv[l];
+        m[k] = (rho * (acc[k] + cu) - force[k]) * WJ;
+        r[k] = m[k] + gradP[k] * WJ;
+        for (int l = 0; l < DIM; l++) sigma[k][l] = mu * (gradU(k,l) + gradU(l,k)) * WJ;
+        sigma[k][k] += (rho * tL * divU - p) * WJ;
+    }
+    const REAL cPSPG = tP / rho;
+
+    REAL *R = Rhs.data();
+    for (int i = 0; i < nphi; i++){
+        const REAL phi_i = phi[i];
+        REAL di[DIM];
+        for (int l = 0; l < DIM; l++) di[l] = dphi(l,i);
+        REAL wi = 0.;
+        if (conv) for (int l = 0; l < DIM; l++) wi += adv[l] * di[l];
+        const REAL zi = tS * wi;
+
+        // momentum: (sigma, grad v) + (m, v) + tau_SUPG (c.grad v, r)
+        REAL *Ri = R + ndof*i;
+        REAL q = divU * phi_i * WJ;
+        for (int k = 0; k < DIM; k++){
+            REAL v = m[k] * phi_i + zi * r[k];
+            for (int l = 0; l < DIM; l++) v += sigma[k][l] * di[l];
+            Ri[k] -= v;
+            q += cPSPG * di[k] * r[k];
+        }
+        // continuity + PSPG: (q, div u) + tau/rho (grad q, r)
+        Ri[DIM] -= q;
+    }
+}
+} // namespace
+
+void Stokes::AddStiffness(const IntPointData &data, const PointState &st, const StabilizationParameters &tau,
+                          REAL WJ, MatrixDouble &Stiffness) const {
+    // strong momentum residual (derivative of the SUPG weight)
+    const SmallVecR r = fDensity * (st.acc + st.gradU * st.adv) + st.gradP - st.force;
+    if (fDimension == 2){
+        EqualOrderStiffness<2>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
+                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, WJ, Stiffness);
+    } else {
+        EqualOrderStiffness<3>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
+                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, WJ, Stiffness);
+    }
+}
+
+void Stokes::AddResidual(const IntPointData &data, const PointState &st, const StabilizationParameters &tau,
+                         REAL WJ, VecDouble &Rhs) const {
+    if (fDimension == 2){
+        EqualOrderResidual<2>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
+                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, WJ, Rhs);
+    } else {
+        EqualOrderResidual<3>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
+                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, WJ, Rhs);
+    }
+}
+
+void Stokes::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
+    RequireSolution(data);
+    PointState state;
+    ComputePointState(data, state);
+    const StabilizationParameters tau = GetStabilizationParameter(data, state);
+    const REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+    AddStiffness(data, state, tau, WJ, Stiffness);
 }
 
 void Stokes::ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs){
-    int nphi = data.fPhi.size();
-    auto force = fForceFunction;
-    int DIM = fDimension;
-
-    VecDouble forcingF(DIM);
-    forcingF.setZero();
-    VecDouble x_ = data.fX;
-    if (force) force(x_,forcingF);
-
-    REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
-    const MatrixDouble &dphi_dx = data.fDPhiX0;
-
-    REAL divrU = 0.;
-    for (int l=DIM; l--; ) divrU += data.fDSolDx(l,l);
-
-    for (int i = nphi; i--; ){
-        // std::cout << "Sol = " << this->Mesh()->NodeVec()[this->getConnectivity()[i]]->GetSolution(0) << std::endl;
-        REAL shapeFi = data.fPhi[i];
-
-        for (int k = DIM; k--; ){
-            //Viscosity
-            REAL K = 0.;
-            for (int l=DIM; l--; ) K += dphi_dx(l,i) * data.fDSolDx(k,l) * fViscosity;
-            for (int l=DIM; l--; ) K += dphi_dx(l,i) * data.fDSolDx(l,k) * fViscosity;
-
-            //Pressure + SUPG
-            REAL P = - (dphi_dx(k,i) * data.fSol[DIM]);
-
-            //External force
-            REAL F = (forcingF[k]) * shapeFi;
-            
-            Rhs[(DIM+1)*i+k] += (-K - P + F) * WJ;
-        }
-
-        // continuity + PSPG: (q, div u) + tau/rho (grad q, grad p - f) = 0. The stiffness holds
-        // +tau/rho (grad q, grad p), so the body force enters the right hand side as
-        // +tau/rho (grad q, f), i.e. with the minus sign inside Q
-        REAL Q = divrU * shapeFi;
-        for (int l=DIM; l--; ) Q += dphi_dx(l,i) * data.fDSolDx(DIM,l) * tPSPG_ / fDensity
-                                  - dphi_dx(l,i) * (forcingF[l]/fDensity) * tPSPG_;
-
-        Rhs[(DIM+1)*i+DIM] += -Q * WJ;
-                            
-    };
-
+    RequireSolution(data);
+    PointState state;
+    ComputePointState(data, state);
+    const StabilizationParameters tau = GetStabilizationParameter(data, state);
+    const REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index];
+    AddResidual(data, state, tau, WJ, Rhs);
 };
 
 void Stokes::ComputeError(IntPointData &data, VecDouble &errors){
@@ -254,6 +293,8 @@ void Stokes::ComputeError(IntPointData &data, VecDouble &errors){
 int Stokes::VariableIndex(const std::string &name) const{
     if(!strcmp("Velocity",name.c_str()))           return 1;
     if(!strcmp("Pressure",name.c_str()))           return 2;
+    if(!strcmp("ExactVelocity",name.c_str()))      return 3;
+    if(!strcmp("ExactPressure",name.c_str()))      return 4;
     
     std::cout << "Post Process variable not implemented \n";
     PanicButton();
@@ -264,8 +305,10 @@ int Stokes::NSolutionVariables(int var) const{
     switch (var)
     {
     case 1:
+    case 3:
         return 3;
     case 2:
+    case 4:
         return 1;
 
     default:
@@ -275,21 +318,36 @@ int Stokes::NSolutionVariables(int var) const{
 };
 
 void Stokes::Solution(IntPointData &data, int var, VecDouble &Sol){
+    Sol.setZero();
+    const int DIM = fDimension;
+
     //Velocity
     if (var == 1){
-        Sol[0] = data.fSol[0];
-        Sol[1] = data.fSol[1];
-        if (fDimension == 3) Sol[2] = data.fSol[2];
+        for (int k = 0; k < DIM; k++) Sol[k] = data.fSol[k];
         return;
     };
 
     //Pressure
     if (var == 2){
-        if (fDimension == 2){
-            Sol[0] = data.fSol[2];
-        } else if (fDimension == 3) {
-            Sol[0] = data.fSol[3];
-        }
+        Sol[0] = data.fSol[DIM];
         return;
     };
+
+    //Exact velocity and pressure (zero if the exact solution is not provided). The exact solution
+    //returns u = (velocity, pressure) and gradU = (grad velocity; grad pressure)
+    if (var == 3 || var == 4){
+        if (!fExactSol) return;
+        VecDouble uExact(DIM+1);
+        MatrixDouble DuExact(DIM+1,DIM);
+        uExact.setZero();
+        DuExact.setZero();
+        VecDouble x_ = data.fX;
+        fExactSol(x_,uExact,DuExact);
+        if (var == 3){
+            for (int k = 0; k < DIM; k++) Sol[k] = uExact[k];
+        } else {
+            Sol[0] = uExact[DIM];
+        }
+        return;
+    }
 }

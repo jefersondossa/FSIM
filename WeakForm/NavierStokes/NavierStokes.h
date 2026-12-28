@@ -3,8 +3,20 @@
 
 #include "Stokes.h"
 
-/// @brief Implements the stabilized Navier-Stokes weak form: SUPG, PSPG and LSIC stabilizations are employed
+/// @brief Implements the stabilized steady Navier-Stokes weak form: SUPG, PSPG and LSIC stabilizations are employed
+/// (equal order velocity and pressure spaces, state variables (u_1, ..., u_dim, p) at each node).
+///
+///   rho (u.grad) u - div sigma(u,p) = f,   div u = 0,   sigma = mu (grad u + grad u^T) - p I
+///
+/// The local matrices are assembled by the kernels of Stokes with the advective velocity c = u.
+/// The tangent matrix is the exact derivative of the residual for frozen stabilization parameters,
+/// so the problem is solved by the Newton-Raphson method (NonLinearAnalysis). The body force is
+/// given per unit volume.
 class NavierStokes : public Stokes{
+protected:
+    /// @brief Fills the interpolated state (advective velocity = velocity)
+    void ComputePointState(IntPointData &data, PointState &state) const override;
+
 public:
     /// @brief Navier-Stokes flow weak form constructor
     /// @param matid physical tag
@@ -13,40 +25,15 @@ public:
     /// @param viscosity fluid dynamic viscosity
     NavierStokes(int matid, int dim, REAL density, REAL viscosity);
 
-    /// @brief Overloads the weak form stiffness matrix computation in the case more than one contribution is provided
-    /// @param index integration point index
-    /// @param data integration point data
-    /// @param Stiffness vector of stiffness matrices
-    void ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness) override;
-    
-    /// @brief Returns the weak form residual vector. It should never be called in this class
-    /// @param index integration point index
-    /// @param data integration point data
-    /// @param Rhs residual vector
-    void ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs) override;
-    
-    /// @brief Computes the element error. The exact solution shoul be provided.
-    /// @param data integration point data
-    /// @param errors vector storing all errors
-    void ComputeError(IntPointData &data, VecDouble &errors) override;
-
-
-    /// @brief Returns the variable index of a given solution variable
+    /// @brief Returns the variable index of a given solution variable (-1 if it is not a variable of the weak form)
     /// @param name solution variable name
     /// @return solution variable's index
     int VariableIndex(const std::string &name) const override;
 
-    /// @brief Returns the number of solution variables of a given post processing variable
+    /// @brief Returns the number of solution variables of a given post processing variable (-1 if unknown)
     /// @param var solution variable's index
     /// @return number of solution variables
     int NSolutionVariables(int var) const override;
-    
-    /// @brief Post process the results for a given solution variable. It should never be called here, but in the derived weak form.
-    /// @param data integration point data
-    /// @param var solution variable's index
-    /// @param Sol solution vector
-    void Solution(IntPointData &data, int var, VecDouble &Sol) override;
-    
 };
 
 

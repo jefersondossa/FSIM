@@ -4,7 +4,13 @@
 #include "NavierStokes.h"
 #include "TransientWeakForm.h"
 
-/// @brief Implements the stabilized Navier-Stokes weak form: SUPG, PSPG and LSIC stabilizations are employed
+/// @brief Implements the stabilized transient Navier-Stokes weak form: SUPG, PSPG and LSIC stabilizations are
+/// employed, with the generalized-alpha time integration (Jansen, Whiting and Hulbert).
+///
+/// The momentum equation is evaluated at t_{n+alpha_f} for the velocity (u_{n+alpha_f}) and at
+/// t_{n+alpha_m} for the acceleration; the pressure is taken at t_{n+1}. The local matrices are
+/// assembled by the kernels of Stokes. Here the body force is given per unit mass (the momentum
+/// equation uses rho f).
 class TransientNavierStokes : public NavierStokes, public TransientWeakForm{
 protected:
     REAL fSpectralRadius;
@@ -12,31 +18,21 @@ protected:
     REAL fAlphaF;
     REAL fGamma;
 
+    /// @brief Fills the interpolated state at the generalized-alpha instants
+    void ComputePointState(IntPointData &data, PointState &state) const override;
+
+    /// @brief Stabilization parameters with the time scale dt/2
+    StabilizationParameters GetStabilizationParameter(const IntPointData &data, const PointState &state) const override;
+
 public:
     /// @brief Navier-Stokes flow weak form constructor
     /// @param matid physical tag
     /// @param dim problem dimension (2 or 3)
     /// @param density fluid density
     /// @param viscosity fluid dynamic viscosity
+    /// @param dTime time step
+    /// @param specRadius spectral radius of the amplification matrix at infinite time step
     TransientNavierStokes(int matid, int dim, REAL density, REAL viscosity, REAL dTime, REAL specRadius);
-
-    /// @brief Overloads the weak form stiffness matrix computation in the case more than one contribution is provided
-    /// @param index integration point index
-    /// @param data integration point data
-    /// @param Stiffness vector of stiffness matrices
-    void ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness) override;
-    
-    /// @brief Returns the weak form residual vector. It should never be called in this class
-    /// @param index integration point index
-    /// @param data integration point data
-    /// @param Rhs residual vector
-    void ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs) override;
-    
-    /// @brief Computes the element error. The exact solution shoul be provided.
-    /// @param data integration point data
-    /// @param errors vector storing all errors
-    void ComputeError(IntPointData &data, VecDouble &errors) override;
-
 
     /// @brief Returns the variable index of a given solution variable
     /// @param name solution variable name
@@ -48,14 +44,14 @@ public:
     /// @return number of solution variables
     int NSolutionVariables(int var) const override;
     
-    /// @brief Post process the results for a given solution variable. It should never be called here, but in the derived weak form.
+    /// @brief Post process the results for a given solution variable
     /// @param data integration point data
     /// @param var solution variable's index
     /// @param Sol solution vector
     void Solution(IntPointData &data, int var, VecDouble &Sol) override;
 
+    /// @brief Updates the acceleration at the end of the time step
     void UpdateTimeDerivatives(CompMesh *cmesh) override;
-    void GetStabilizationParameter(int &index, IntPointData &data) override;
 };
 
 

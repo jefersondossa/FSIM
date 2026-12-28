@@ -33,7 +33,8 @@ enum class WeakFormType
     kInterpolatedBC = 23,
     kCouplingLocal = 24,
     kCouplingGlobal = 25,
-    kMixedStokes = 26
+    kMixedStokes = 26,
+    kMixedNavierStokes = 27
 };
 
 

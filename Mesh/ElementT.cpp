@@ -712,6 +712,10 @@ void ElementT<compshape>::ComputeElContribution(MatrixDouble &jacobianNRMatrix){
             fReference->ComputeCurrentJacobian(fIntegData,this);
             ComputeCurrentSpatialDerivatives();
         }
+
+        // the tangent matrix of nonlinear weak forms depends on the current solution
+        if (fIntegData.fNeedsSol) interpolateSolution();
+        if (fIntegData.fNeedsDSol) interpolateSolDerivatives();
     
         //Computes the element diffusion/viscosity matrix
         fWeakForm->ComputeStiffness(index, fIntegData, jacobianNRMatrix);

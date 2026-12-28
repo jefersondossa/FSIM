@@ -3,20 +3,72 @@
 
 #include "WeakForm.h"
 
-/// @brief Implements the (PSPG) stabilized Stokes equation weak form
+/// @brief Implements the (PSPG) stabilized Stokes equation weak form (equal order velocity and
+/// pressure spaces, state variables (u_1, ..., u_dim, p) at each node).
+///
+/// The local matrices of the equal order family (Stokes, NavierStokes, TransientNavierStokes)
+/// are assembled by the common kernels AddStiffness and AddResidual, which implement the
+/// SUPG/PSPG/LSIC stabilized (Navier-)Stokes equations
+///   momentum:   rho a + rho (c.grad) u - div sigma(u,p) = f,   sigma = mu (grad u + grad u^T) - p I
+///   continuity: div u = 0
+/// with the strong momentum residual r = rho (a + (grad u) c) + grad p - f (the viscous term of
+/// the strong residual is neglected) and the stabilization terms
+///   SUPG: tau_SUPG ((c.grad) v, r),  PSPG: tau_PSPG/rho (grad q, r),  LSIC: rho tau_LSIC (div v, div u).
+/// The Stokes problem is the particular case without the advective velocity c and acceleration a.
+/// The body force f is given per unit volume.
 class Stokes : public WeakForm{
 protected:
     // Fluid dynamic viscosity
     REAL fViscosity;
     // Fluid density
     REAL fDensity;
-    // Stabilization parameters
-    REAL tPSPG_, tSUPG_, tLSIC_; 
+    // Time scale of the stabilization parameter (tau_SUGN2): <= 0 removes it
+    REAL fStabilizationTimeScale = 0.1;
 
-    /// @brief Computes the PSPG, SUPG and LSIC stabilization parameters
-    /// @param index integration point index
-    /// @param data integration point data
-    virtual void GetStabilizationParameter(int &index, IntPointData &data);
+    /// @brief Stabilization parameters at an integration point
+    struct StabilizationParameters {
+        REAL tSUPG = 0.;
+        REAL tPSPG = 0.;
+        REAL tLSIC = 0.;
+    };
+
+    /// @brief Interpolated state at an integration point, as used by the equal order kernels
+    struct PointState {
+        SmallVecR adv;        // advective velocity c (zero for the Stokes problem)
+        SmallMatR gradU;      // velocity gradient (dim x dim), gradU(k,l) = du_k/dx_l
+        SmallVecR gradP;      // pressure gradient
+        SmallVecR acc;        // acceleration a (zero in the steady problems)
+        SmallVecR force;      // body force per unit volume
+        REAL p = 0.;          // pressure
+        REAL alphaF = 1.;     // derivative of the velocity at the evaluation instant w.r.t. the unknown velocity
+        REAL massCoef = 0.;   // derivative of the acceleration w.r.t. the unknown velocity
+        bool convection = false; // the advective velocity is the velocity itself (Navier-Stokes)
+    };
+
+    /// @brief Computes the PSPG, SUPG and LSIC stabilization parameters:
+    /// tau = (1/tau1^2 + 1/tau2^2 + 1/tau3^2)^(-1/2), with
+    ///   tau1 = h_UGN/(2|c|), h_UGN = 2 (sum_a |s.grad N_a|)^-1, s = c/|c| (Tezduyar),
+    ///   tau2 = time scale,
+    ///   tau3 = h^2/(12 nu), h = 2 dim (sum_k sum_a |dN_a/dx_k|)^-1 (diffusive limit of Brooks and Hughes);
+    /// tau_PSPG = tau_SUPG and tau_LSIC = tau_SUPG |c|^2
+    StabilizationParameters ComputeStabilization(const IntPointData &data, const PointState &state, REAL timeScale) const;
+
+    /// @brief Stabilization parameters of the weak form (the Stokes problem has no advective velocity)
+    virtual StabilizationParameters GetStabilizationParameter(const IntPointData &data, const PointState &state) const;
+
+    /// @brief Fills the interpolated state of the Stokes problem (no advective velocity)
+    virtual void ComputePointState(IntPointData &data, PointState &state) const;
+
+    /// @brief Adds the tangent matrix of the equal order (Navier-)Stokes equations
+    void AddStiffness(const IntPointData &data, const PointState &state, const StabilizationParameters &tau,
+                      REAL WJ, MatrixDouble &Stiffness) const;
+
+    /// @brief Adds the residual (minus the internal forces plus the external ones) of the equal order (Navier-)Stokes equations
+    void AddResidual(const IntPointData &data, const PointState &state, const StabilizationParameters &tau,
+                     REAL WJ, VecDouble &Rhs) const;
+
+    /// @brief Makes sure the solution and its derivatives are interpolated at the integration points
+    void RequireSolution(IntPointData &data) const;
 
 public:
     /// @brief Stokes weak form constructor
@@ -31,13 +83,13 @@ public:
     /// @param data integration point data
     /// @param Stiffness vector of stiffness matrices
     void ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness) override;
-    
+
     /// @brief Returns the weak form residual vector. It should never be called in this class
     /// @param index integration point index
     /// @param data integration point data
     /// @param Rhs residual vector
     void ComputeResidual(int &index, IntPointData &data, VecDouble &Rhs) override;
-    
+
     /// @brief Computes the element error. The exact solution shoul be provided.
     /// @param data integration point data
     /// @param errors vector storing all errors
@@ -52,12 +104,17 @@ public:
     /// @param var solution variable's index
     /// @return number of solution variables
     int NSolutionVariables(int var) const override;
-    
+
     /// @brief Post process the results for a given solution variable. It should never be called here, but in the derived weak form.
     /// @param data integration point data
     /// @param var solution variable's index
     /// @param Sol solution vector
     void Solution(IntPointData &data, int var, VecDouble &Sol) override;
+
+    /// @brief Time scale tau2 of the stabilization parameter of the steady problems (default 0.1; <= 0 removes it)
+    REAL &StabilizationTimeScale(){
+        return fStabilizationTimeScale;
+    }
 };
 
 

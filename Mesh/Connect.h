@@ -103,7 +103,7 @@ public:
     VecDouble &SolutionDTime(){
         return fDTimeSolution;
     }
-    void SetDSolutionDTime(int istate, REAL val);
+    void SetDSolutionDTime(int istate, REAL val, int ishape = 0);
 
     /// @brief Returns the solution second time derivative of a given state variable
     /// @param istate state variable index
@@ -114,7 +114,7 @@ public:
     VecDouble &SolutionDDTime(){
         return fDDTimeSolution;
     }
-    void SetDSolutionDDTime(int istate, REAL val);
+    void SetDSolutionDDTime(int istate, REAL val, int ishape = 0);
 
 
     //.........................Mesh Velocity functions..........................

@@ -4,6 +4,8 @@ file(GLOB navierstokes
     NavierStokes.cpp
     TransientNavierStokes.h
     TransientNavierStokes.cpp
+    MixedNavierStokes.h
+    MixedNavierStokes.cpp
 )
 
 set(NAVIERSTOKES ${navierstokes} PARENT_SCOPE)

@@ -1,8 +1,8 @@
 #ifndef STOKES_EXACT_SOLUTION_H
 #define STOKES_EXACT_SOLUTION_H
 
-// Manufactured solution of the Stokes problem on the unit square/cube:
-//     -mu Laplacian(u) + grad p = f,   div u = 0,   u = 0 on the boundary.
+// Manufactured solution of the Stokes (density = 0) and Navier-Stokes problems on the unit square/cube:
+//     rho (u.grad) u - mu Laplacian(u) + grad p = f,   div u = 0,   u = 0 on the boundary.
 //
 // Velocity: divergence free, derived from phi(x) = prod_d sin^2(pi x_d), which vanishes with
 // its gradient on the boundary:
@@ -22,6 +22,7 @@ namespace StokesConvergence {
 template<int DIM>
 struct StokesSolution {
     REAL viscosity = 1.;
+    REAL density = 0.;   // density of the convective term (0: Stokes problem)
 
     // C_ia: u_i = sum_a C_ia dphi/dx_a
     static constexpr int C(int i, int a){
@@ -100,10 +101,13 @@ struct StokesSolution {
         }
     }
 
-    /// Body force f = -mu Laplacian(u) + grad p
+    /// Body force f = rho (u.grad) u - mu Laplacian(u) + grad p
     void Force(const VecDouble &x, VecDouble &f) const {
         REAL gp[DIM];
         Pressure(x, gp);
+        VecDouble u(DIM+1);
+        MatrixDouble G(DIM+1,DIM);
+        if (density != 0.) Exact(x, u, G);
         for (int i = 0; i < DIM; i++){
             REAL lap = 0.;
             for (int a = 0; a < DIM; a++){
@@ -111,6 +115,7 @@ struct StokesSolution {
                 for (int d = 0; d < DIM; d++) lap += C(i,a)*Dabc(x,a,d,d);
             }
             f[i] = -viscosity*lap + gp[i];
+            if (density != 0.) for (int j = 0; j < DIM; j++) f[i] += density*G(i,j)*u[j];
         }
     }
 };

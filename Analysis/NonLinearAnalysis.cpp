@@ -1,6 +1,7 @@
 #include "NonLinearAnalysis.h"
 #include "Assemble.h"
 #include "L2Projection.h"
+#include <unordered_set>
 #ifdef HAS_PETSC
 #include "PETScSolver.h"
 #endif
@@ -10,9 +11,33 @@ void NonLinearAnalysis::UpdateSolution(){
     this->GlobalMatrix()->ExpandSolution();
 
     //Updates connect values with the Newton increment
-    ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
-        c->IncrementSolution(k, this->GlobalMatrix()->GetValueSolution(eq), ishape);
-    });
+    if (this->MeshVector().size() == 1 && this->MeshVector()[0]->NConnects() == 0){
+        // Mesh without connects of its own (e.g. a MixedCompMesh, whose connects belong to its
+        // spaces and already hold the global sequence numbers): the connects are reached through
+        // the elements. A connect is shared by several elements, so each one is incremented once.
+        std::unordered_set<Connect *> visited;
+        for (Element *el : this->MeshVector()[0]->ElementVec()){
+            if (!el) continue;
+            for (Connect *c : el->getConnectivity()){
+                if (!c || !visited.insert(c).second) continue;
+                const int seqnum = c->GetSequenceNumber();
+                const int nstate = c->GetNStateVariables();
+                const int nshape = c->GetNShapeFunctions();
+                if (seqnum < 0 || nshape == 0) continue;
+                // DOFs of a connect are stored shape-major: seqnum + ishape*nstate + k
+                for (int ishape = 0; ishape < nshape; ishape++){
+                    for (int k = 0; k < nstate; k++){
+                        int eq = seqnum + ishape*nstate + k;
+                        c->IncrementSolution(k, this->GlobalMatrix()->GetValueSolution(eq), ishape);
+                    }
+                }
+            }
+        }
+    } else {
+        ForEachConnectDof([this](Connect *c, int k, int ishape, int eq){
+            c->IncrementSolution(k, this->GlobalMatrix()->GetValueSolution(eq), ishape);
+        });
+    }
     this->GlobalMatrix()->ClearSolution();
 }
 

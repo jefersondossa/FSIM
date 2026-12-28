@@ -34,12 +34,12 @@ void Connect::IncrementSolution(int istate, REAL sol, int ishape){
     fSolution[ishape*fNState + istate] += sol;
 }
 
-void Connect::SetDSolutionDTime(int istate, REAL val){
-    fDTimeSolution[istate] = val;
+void Connect::SetDSolutionDTime(int istate, REAL val, int ishape){
+    fDTimeSolution[ishape*fNState + istate] = val;
 };
 
-void Connect::SetDSolutionDDTime(int istate, REAL val){
-    fDDTimeSolution[istate] = val;
+void Connect::SetDSolutionDDTime(int istate, REAL val, int ishape){
+    fDDTimeSolution[ishape*fNState + istate] = val;
 };
 
 void Connect::SetPreviousSolution(int istate, REAL val, int ishape){
