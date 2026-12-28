@@ -32,7 +32,7 @@ GraphMesh::GraphMesh(CompMesh *cmesh){
 
     for (int iel = 0; iel < cmesh->NElements(); iel++){
         auto cel = cmesh->ElementVec()[iel];
-        if (cel->Dimension() != cmesh->Dimension()) continue;
+        if (!cel || cel->Dimension() != cmesh->Dimension()) continue;
         if (cel->GetWeakForm() == nullptr) continue;
         nElements++;
     }
@@ -45,7 +45,7 @@ GraphMesh::GraphMesh(CompMesh *cmesh){
     int elcount = 0;
     for (int iel = 0; iel < cmesh->NElements(); iel++){
         auto cel = cmesh->ElementVec()[iel];
-        if (cel->Dimension() != cmesh->Dimension()) continue;
+        if (!cel || cel->Dimension() != cmesh->Dimension()) continue;
         if (cel->GetWeakForm() == nullptr) continue;
         fGElementToMElement[elcount] = iel;
         int nelnodes = cel->Reference()->NGeometricNodes();

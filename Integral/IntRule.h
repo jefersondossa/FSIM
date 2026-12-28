@@ -48,6 +48,13 @@ public:
     
     // Dimension of the integration rule
     virtual int Dimension() const = 0;
+
+    /// Replaces the points (one per row, parametric coordinates) and weights of the rule, e.g. by
+    /// a composite rule over parts of the element (the order is not changed)
+    void SetPoints(const MatrixDouble &points, const VecDouble &weights){
+        fPoints = points;
+        fWeights = weights;
+    }
     
     // Return the maximum polynomial order that can be integrated exactly
     virtual int MaxOrder() const = 0;

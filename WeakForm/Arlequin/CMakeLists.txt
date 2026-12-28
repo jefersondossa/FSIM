@@ -1,11 +1,7 @@
 
 file(GLOB arlequin 
-    CouplingGlobal.h
-    CouplingGlobal.cpp
-    CouplingLocal.h
-    CouplingLocal.cpp
+    ArlequinMultiplier.h
+    ArlequinMultiplier.cpp
 )
 
 set(ARLEQUIN ${arlequin} PARENT_SCOPE)
-
-

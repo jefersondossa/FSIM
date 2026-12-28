@@ -117,6 +117,15 @@ public:
 
     virtual void ComputeIntegPointCoordinates() = 0;
 
+    /// Replaces the integration rule of the element by the given points (one per row, parametric
+    /// coordinates) and weights, e.g. a composite rule over the parts of an element cut by a
+    /// discontinuity of the integrand (Arlequin weight functions). The weight functions of the
+    /// points are reset to 1
+    virtual void SetIntegrationRule(const MatrixDouble &points, const VecDouble &weights){
+        std::cout << "Element::SetIntegrationRule not implemented for this element\n";
+        PanicButton();
+    }
+
     /// Sets the integration point energy weight function
     /// @param int integration point index 
     /// @param REAL energy weight function value

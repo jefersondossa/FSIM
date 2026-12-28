@@ -39,6 +39,7 @@ public:
 
     int &PrintType() {return fPrintType;}
     int &Material() {return fMaterial;}
+    GeoMesh *Mesh() {return fMesh;}
     int &Index() {return fIndex;}
 
     /// Pushs back a term of the inverse incidence, i.e., an element which

@@ -31,8 +31,7 @@ enum class WeakFormType
     kGlobalLocalEnrichment = 21,
     kMixedGlobalLocalEnrichment = 22,
     kInterpolatedBC = 23,
-    kCouplingLocal = 24,
-    kCouplingGlobal = 25,
+    kArlequinMultiplier = 24,
     kMixedStokes = 26,
     kMixedNavierStokes = 27
 };

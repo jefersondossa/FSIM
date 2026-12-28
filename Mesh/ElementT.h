@@ -81,6 +81,13 @@ public:
     /// Gets the number of integration points of the special quadrature rule
     /// @retunr number of integration point of the special quadrature rule
     int getNumberOfIntegrationPoints() override {return fIntRule.NPoints();};
+    void SetIntegrationRule(const MatrixDouble &points, const VecDouble &weights) override {
+        fIntRule.SetPoints(points, weights);
+        const int npts = fIntRule.NPoints();
+        fIntegData.fWeightFunction.setOnes(npts);
+        fIntegData.fPrevWeightFunction.setOnes(npts);
+        fIntegData.fDistFunction.setZero(npts);
+    }
     REAL IntegPointWeight(int index) override {
         return fIntRule.WeightList(index);
     };

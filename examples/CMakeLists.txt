@@ -56,3 +56,6 @@ target_link_libraries(chapaLConv PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_
 add_executable(bubbleConv BubbleConvergence.cpp)
 target_compile_definitions(bubbleConv PRIVATE BUBBLE_GEO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Bubble")
 target_link_libraries(bubbleConv PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})
+
+add_executable(arlequin1D Arlequin1D.cpp)
+target_link_libraries(arlequin1D PRIVATE fsarl_library ${PETSC_KSP_LIB} ${PETSC_LIBRARIES} ${MPI_LIBRARIES} ${METIS_LIBRARIES} ${HDF5_LIBRARIES})

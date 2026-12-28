@@ -1,976 +1,938 @@
 #include "Arlequin.h"
-// #include "hdf5.h"
-#include "CouplingLocal.h"
-#include "CouplingGlobal.h"
-#include <set>
+#include "ArlequinMultiplier.h"
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <tuple>
+#include "CompMesh.h"
+#include "Connect.h"
+#include "Element.h"
+#include "GeoElementT.h"
+#include "GeoMesh.h"
+#include "GmshTools.h"
+#include "IntPointData.h"
+#include "IntRule1d.h"
+#include "MatrixType.h"
+#include "Node.h"
+#include "Poisson.h"
 #include "ShapeHexahedron.h"
+#include "ShapeHexahedronQua.h"
+#include "ShapeOneDCub.h"
 #include "ShapeOneDLin.h"
 #include "ShapeOneDQua.h"
-#include "ShapeOneDCub.h"
-#include "ShapeQuadrilateralLin.h"
 #include "ShapePoint.h"
+#include "ShapeQuadrilateralLin.h"
+#include "ShapeQuadrilateralQua.h"
+#include "ShapeTetrahedronCub.h"
 #include "ShapeTetrahedronLin.h"
 #include "ShapeTetrahedronQua.h"
-#include "ShapeTetrahedronCub.h"
+#include "ShapeTriangleCub.h"
 #include "ShapeTriangleLin.h"
 #include "ShapeTriangleQua.h"
-#include "ShapeTriangleCub.h"
 #include "VTUGenerator.h"
 
-#define  REAL double
+namespace {
 
-// External includes
-#ifndef TRILIBRARY
-#define TRILIBRARY
-#endif
+/// Shape functions, spatial derivatives (and second derivatives) of an element at the parametric
+/// point xi, in the integration data of the element
+void Evaluate(Element *el, const VecDouble &xi, bool secondDerivatives = false){
+    IntPointData &data = el->IntegrationData();
+    data.fAdimCoord = xi;
+    el->Reference()->ComputeJacobian(data);
+    data.fNeedsD2Phi = secondDerivatives;
+    el->ComputeSpatialDerivatives();
+    data.fNeedsD2Phi = false;
+}
 
+/// Gradients of the shape functions in the global coordinates (3 x nphi). The derivatives of the
+/// integration data are taken along the local axes of the element: for a line, along its unit
+/// tangent, whose orientation follows the element nodes
+void GlobalGradients(Element *el, MatrixDouble &G){
+    const IntPointData &data = el->IntegrationData();
+    const int nphi = data.fPhi.size();
+    G.setZero(3, nphi);
+    if (el->Dimension() != 1){
+        std::cout << "Arlequin: only one dimensional elements are implemented\n";
+        PanicButton();
+    }
+    Eigen::Vector3d t = data.fAxes0.col(0).head(3);
+    t /= t.norm();
+    for (int a = 0; a < nphi; a++) G.col(a) = t * data.fDPhiX0(0,a);
+}
 
-// extern "C"
-// {
-// 	void triangulate(char *, struct triangulateio *, struct triangulateio *,struct triangulateio *);
-// 	void trifree(void *);
-// }
+/// Laplacian of the shape functions (only lines: second derivative along the tangent, which does
+/// not depend on its orientation)
+void Laplacian(Element *el, VecDouble &lap){
+    const IntPointData &data = el->IntegrationData();
+    lap = data.fD2PhiX0.row(0).transpose();
+}
 
-Arlequin::Arlequin(std::vector<CompMesh *> &meshvec, double k0, double k1, ArlequinStabType stab){
-    fMeshVector = meshvec;
-    fMeshVector.resize(3);
-    fMeshVector[2] = new CompMesh();
-    int nstate = fMeshVector[0]->NState();
-    fMeshVector[2]->SetNStateVariables(nstate);
-    fArlequinStab = stab;
+/// Solution coefficients of an element (nstate x nphi), in the order of its shape functions
+/// (connect by connect, the functions of a connect in order)
+void Coefficients(Element *el, int nstate, MatrixDouble &U){
+    int nphi = 0;
+    for (Connect *c : el->getConnectivity()) nphi += c->GetNShapeFunctions();
+    U.setZero(nstate, nphi);
+    int count = 0;
+    for (Connect *c : el->getConnectivity()){
+        const int nshape = c->GetNShapeFunctions();
+        if (nshape == 0) continue;
+        U.middleCols(count, nshape) = Eigen::Map<const MatrixDouble>(c->Solution().data(), nstate, nshape);
+        count += nshape;
+    }
+}
+
+/// Global equations of the local DOFs of an element (local DOF nstate*a + k: shape function a,
+/// state k; a connect stores its DOFs shape-major: seqnum + ishape*nstate + k)
+void GlobalEquations(Element *el, int start, std::vector<int> &eqs){
+    eqs.clear();
+    for (Connect *c : el->getConnectivity()){
+        const int nstate = c->GetNStateVariables();
+        const int nshape = c->GetNShapeFunctions();
+        if (nstate*nshape == 0) continue;
+        const int first = start + c->GetSequenceNumber();
+        for (int k = 0; k < nshape*nstate; k++) eqs.push_back(first + k);
+    }
+}
+
+/// Derivatives d^k phi / dx^k (k = 0..3: rows of D) of the shape functions of a line at the
+/// parametric point xi, exact for polynomial shape functions of degree <= order on a straight
+/// element with an affine map (the shape functions and the coordinate are fitted by polynomials at
+/// order+1 Chebyshev-Lobatto points). The integration data of el is left evaluated at xi
+void ShapeDerivatives1D(Element *el, REAL xi, int order, MatrixDouble &D){
+    const int m = std::max(order, 1) + 1;
+    VecDouble pt(1), X(m);
+    MatrixDouble V(m, m), P;
+    for (int j = 0; j < m; j++){
+        const REAL s = -std::cos(M_PI * j / (m - 1));
+        pt[0] = s;
+        Evaluate(el, pt);
+        const IntPointData &d = el->IntegrationData();
+        if (j == 0) P.resize(m, d.fPhi.size());
+        P.row(j) = d.fPhi.transpose();
+        X[j] = d.fX[0];
+        REAL pw = 1.;
+        for (int k = 0; k < m; k++){
+            V(j,k) = pw;
+            pw *= s;
+        }
+    }
+    Eigen::PartialPivLU<MatrixDouble> lu(V);
+    const MatrixDouble C = lu.solve(P);  // monomial coefficients of the shape functions
+    const VecDouble cx = lu.solve(X);    // and of the coordinate x(xi)
+    REAL dxdxi = 0., d2xdxi2 = 0.;
+    for (int k = 1; k < m; k++) dxdxi += k * cx[k] * std::pow(xi, k - 1);
+    for (int k = 2; k < m; k++) d2xdxi2 += k * (k - 1) * cx[k] * std::pow(xi, k - 2);
+    if (std::fabs(d2xdxi2) > 1.e-8 * std::fabs(dxdxi)){
+        std::cout << "Arlequin: the derivatives of the residual gradient stabilization need elements with an affine map\n";
+        PanicButton();
+    }
+    D.setZero(4, C.cols());
+    for (int dd = 0; dd < 4; dd++){
+        for (int k = dd; k < m; k++){
+            REAL f = 1.;
+            for (int q = 0; q < dd; q++) f *= (k - q);
+            D.row(dd) += f * std::pow(xi, k - dd) * C.row(k);
+        }
+        D.row(dd) /= std::pow(dxdxi, dd);
+    }
+    pt[0] = xi;
+    Evaluate(el, pt);
+}
+
+/// Copy of a geometric element (same type and node order) in another geometric mesh
+GeoElement *CopyGeoElement(GeoElement *src, int index, VecInt &nodes, GeoMesh *mesh, int matid){
+    GeoElement *gel = nullptr;
+    switch (src->PrintType()){
+        case 1:  gel = new GeoElementT<ShapePoint>(index, nodes, mesh, matid); break;
+        case 3:  gel = new GeoElementT<ShapeOneDLin>(index, nodes, mesh, matid); break;
+        case 21: gel = new GeoElementT<ShapeOneDQua>(index, nodes, mesh, matid); break;
+        case 35: gel = new GeoElementT<ShapeOneDCub>(index, nodes, mesh, matid); break;
+        case 5:  gel = new GeoElementT<ShapeTriangleLin>(index, nodes, mesh, matid); break;
+        case 22: gel = new GeoElementT<ShapeTriangleQua>(index, nodes, mesh, matid); break;
+        case 69: gel = new GeoElementT<ShapeTriangleCub>(index, nodes, mesh, matid); break;
+        case 9:  gel = new GeoElementT<ShapeQuadrilateralLin>(index, nodes, mesh, matid); break;
+        case 28: gel = new GeoElementT<ShapeQuadrilateralQua>(index, nodes, mesh, matid); break;
+        case 10: gel = new GeoElementT<ShapeTetrahedronLin>(index, nodes, mesh, matid); break;
+        case 24: gel = new GeoElementT<ShapeTetrahedronQua>(index, nodes, mesh, matid); break;
+        case 71: gel = new GeoElementT<ShapeTetrahedronCub>(index, nodes, mesh, matid); break;
+        case 12: gel = new GeoElementT<ShapeHexahedron>(index, nodes, mesh, matid); break;
+        case 29: gel = new GeoElementT<ShapeHexahedronQua>(index, nodes, mesh, matid); break;
+        default:
+            std::cout << "Arlequin: element type " << src->PrintType() << " not supported\n";
+            PanicButton();
+    }
+    gel->PrintType() = src->PrintType();
+    return gel;
+}
+
+/// Polynomial order of the shape functions of an element (largest connect order)
+int ElementOrder(Element *el, int defaultOrder){
+    int order = 1;
+    for (Connect *c : el->getConnectivity()) order = std::max(order, c->GetOrder());
+    return std::max(order, defaultOrder);
+}
+
+const REAL kTol = 1.e-10;
+
+} // namespace
+
+//------------------------------------------------------------------------------
+//---------------------------------CONSTRUCTION---------------------------------
+//------------------------------------------------------------------------------
+
+Arlequin::Arlequin(std::vector<CompMesh *> &meshvec, REAL k0, REAL k1){
+    if (meshvec.size() < 2){
+        std::cout << "Arlequin: the global and the local meshes are required\n";
+        PanicButton();
+    }
+    fMeshVector = {meshvec[0], meshvec[1], nullptr};
     fK0 = k0;
     fK1 = k1;
 }
 
-
-struct PointTriangle {
-    double x, y;
-    PointTriangle()=default;
-    PointTriangle(double x, double y) : x(x), y(y) {}
-    PointTriangle(VecDouble &coord) : x(coord[0]), y(coord[1]) {}
-};
-
-struct LineTriangle {
-    PointTriangle start, end;
-
-    LineTriangle(const PointTriangle& start, const PointTriangle& end) : start(start), end(end) {}
-};
-
-// Helper function to calculate the cross product of two vectors.
-double CrossProduct(const PointTriangle& v1, const PointTriangle& v2) {
-    return v1.x * v2.y - v1.y * v2.x;
+Arlequin::~Arlequin(){
+    // the multiplier meshes are owned by the model (the global and local meshes by the user)
+    delete fMeshVector[2];
+    delete fMultiplierGeoMesh;
 }
 
-PointTriangle Sum(const PointTriangle& a, const PointTriangle& b){
-    PointTriangle res;
-    res.x = a.x + b.x;
-    res.y = a.y + b.y;
-    return res;
-}
-
-PointTriangle SumScalar(const PointTriangle& a, const PointTriangle& b, double scal){
-    PointTriangle res;
-    res.x = a.x + scal*b.x;
-    res.y = a.y + scal*b.y;
-    return res;
-}
-
-PointTriangle Dif(const PointTriangle& a, const PointTriangle& b){
-    PointTriangle res;
-    res.x = a.x - b.x;
-    res.y = a.y - b.y;
-    return res;
-}
-
-// Check if point p is inside the triangle defined by a, b, and c.
-bool IsPointInsideTriangle(const PointTriangle& p, const PointTriangle& a, const PointTriangle& b, const PointTriangle& c) {
-    PointTriangle v0 = Dif(c,a);
-    PointTriangle v1 = Dif(b,a);
-    PointTriangle v2 = Dif(p,a);
-
-    double dot00 = v0.x * v0.x + v0.y * v0.y;
-    double dot01 = v0.x * v1.x + v0.y * v1.y;
-    double dot02 = v0.x * v2.x + v0.y * v2.y;
-    double dot11 = v1.x * v1.x + v1.y * v1.y;
-    double dot12 = v1.x * v2.x + v1.y * v2.y;
-
-    // Compute barycentric coordinates
-    double invDenom = 1. / (dot00 * dot11 - dot01 * dot01);
-    double u = (dot11 * dot02 - dot01 * dot12) * invDenom;
-    double v = (dot00 * dot12 - dot01 * dot02) * invDenom;
-
-    // Check if the point is inside the triangle
-    return (u >= 0) && (v >= 0) && (u + v <= 1);
-}
-
-// Calculate the intersection point of two line segments.
-PointTriangle LineIntersectionPoint(const LineTriangle& line1, const LineTriangle& line2) {
-    PointTriangle dir1 = Dif(line1.end,line1.start);
-    PointTriangle dir2 = Dif(line2.end,line2.start);
-    PointTriangle start1_to_start2 = Dif(line2.start,line1.start);
-
-    double denominator = CrossProduct(dir1, dir2);
-
-    if (denominator == 0) {
-        return PointTriangle(0, 0); // Lines are parallel or collinear, no intersection.
-    }
-
-    double t1 = CrossProduct(start1_to_start2, dir2) / denominator;
-    double t2 = CrossProduct(start1_to_start2, dir1) / denominator;
-
-    if (t1 >= 0.0 && t1 <= 1.0 && t2 >= 0.0 && t2 <= 1.0) {
-        return SumScalar(line1.start,dir1,t1);
-    }
-
-    return PointTriangle(0, 0); // No intersection.
-}
-
-// Check if all nodes of one triangle are inside the other triangle.
-bool AreTriangleNodesInside(const std::vector<PointTriangle>& triangle1, const std::vector<PointTriangle>& triangle2) {
-    for (const PointTriangle& node : triangle1) {
-        if (!IsPointInsideTriangle(node, triangle2[0], triangle2[1], triangle2[2])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// Find nodes of one triangle that are inside the other triangle.
-std::vector<PointTriangle> NodesInsideTriangle(const std::vector<PointTriangle>& triangle1, const std::vector<PointTriangle>& triangle2) {
-    std::vector<PointTriangle> nodesInside;
-
-    for (const PointTriangle& node : triangle1) {
-        if (IsPointInsideTriangle(node, triangle2[0], triangle2[1], triangle2[2])) {
-            nodesInside.push_back(node);
-        }
-    }
-
-    return nodesInside;
-}
-
-std::vector<PointTriangle> TriangleIntersectionPoints(const std::vector<PointTriangle>& triangle1, const std::vector<PointTriangle>& triangle2) {
-    std::vector<PointTriangle> intersectionPoints;
-
-    for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            LineTriangle edge1(triangle1[i], triangle1[(i + 1) % 3]);
-            LineTriangle edge2(triangle2[j], triangle2[(j + 1) % 3]);
-            PointTriangle intersection = LineIntersectionPoint(edge1, edge2);
-
-            if (intersection.x != 0 || intersection.y != 0) {
-                if (IsPointInsideTriangle(intersection, triangle1[0], triangle1[1], triangle1[2]) &&
-                    IsPointInsideTriangle(intersection, triangle2[0], triangle2[1], triangle2[2])) {
-                    intersectionPoints.push_back(intersection);
-                }
-            }
-        }
-    }
-    return intersectionPoints;
-}
-
-
-
-
-
-
-
-//------------------------------------------------------------------------------
-//--------------------------------IMPLEMENTATION--------------------------------
-//------------------------------------------------------------------------------
-void Arlequin::ComputeTriangleIntersections(int iEl, std::set<int> &elIntersected){
-    // auto refElement = fMeshVector[2]->ElementVec()[iEl];
-    // auto connectref = fMeshVector[0]->ElementVec()[iEl]->getConnectivity();
-    // std::set<int> pointsInsideRefElement;
-    
-    // for (auto interCoarse : elIntersected){
-    //     auto intElement = fMeshVector[0]->ElementVec()[interCoarse];
-    //     auto connectint=intElement->getConnectivity();
-
-    //     PointTriangle ref1(fMeshVector[2]->NodeVec()[connectref[0]]->getCoordinates());
-    //     PointTriangle ref2(fMeshVector[2]->NodeVec()[connectref[1]]->getCoordinates());
-    //     PointTriangle ref3(fMeshVector[2]->NodeVec()[connectref[2]]->getCoordinates());
-    //     PointTriangle int1(fMeshVector[2]->NodeVec()[connectint[0]]->getCoordinates());
-    //     PointTriangle int2(fMeshVector[2]->NodeVec()[connectint[1]]->getCoordinates());
-    //     PointTriangle int3(fMeshVector[2]->NodeVec()[connectint[2]]->getCoordinates());
-
-    //     std::vector<PointTriangle> reftriangle = {ref1,ref2,ref3};
-    //     std::vector<PointTriangle> inttriangle = {int1,int2,int3};
-
-    //     // Find intersection points.
-    //     std::vector<PointTriangle> intersectionPoints = TriangleIntersectionPoints(reftriangle, inttriangle);
-
-    //     // Find nodes of Triangle 1 that are inside Triangle 2.
-    //     std::vector<PointTriangle> nodesIn = NodesInsideTriangle(reftriangle, inttriangle);
-
-    //     // if (nodesIn.size()>1) {
-    //     //     std::cout << "The case of more than one point inside other element is\n";
-    //     //     PanicButton();
-    //     // }
-    //     //Creating the containers for the input and output
-    //     // struct triangulateio in;
-    //     // struct triangulateio out;
-    //     // clearTrianglesList(out);
-
-    //     // buildInput(nodes, param, in);
-
-    //     // int triangle_error = generateTesselation(in, out);
-        
-    //     std::string triflags = "znQP";
-    //     char *triswitches = new char[triflags.size()+1];
-    //     std::strcpy(triswitches, triflags.c_str());
-
-    //     int triangle_error = 0;
-
-    //     // try
-    //     // {
-    //     //     triangulate(triswitches, &in, &out, (struct triangulateio *)NULL);
-    //     // }
-
-
-
-    //     // setToContainer(out);
-
-    //     // executePostMeshingProcesses(nodes, elements, param);
-
-    //     // deleteInContainer(in);
-    //     // deleteOutContainer(out);
-
-    // }
-}
-
-
-
-
-void Arlequin::CreateGlobalCouplingElements(){
-    //The main idea of this code is: for each integration point in the local model,
-    //we look for the interesected global element. Then, for each intersected global
-    // element we create an ElCouplingGlobal associated with the corresponding local element.
-    int numberIntPoints = fMeshVector[2]->ElementVec()[0] -> getNumberOfIntegrationPoints();
-    int nEl = fMeshVector[2]->NElements();
-    int index = nEl; 
-    for (int iel = 0; iel<nEl; iel++){
-        auto jel = fMeshVector[2]->ElementVec()[iel];
-        std::set<int> elIntersected;
-        for (int i=0; i<numberIntPoints; i++){
-            elIntersected.insert(fLocalIntPointToGlobalElement[iel][i]);
-        };
-        // int nElIntersected = elIntersected.size();
-        if (elIntersected.size() > 1){
-            ComputeTriangleIntersections(iel, elIntersected);
-        } else {
-            for (auto ielcoarse : elIntersected){
-                if (fMeshVector[0]->ElementVec()[ielcoarse]->Dimension() != fMeshVector[0]->Dimension()) continue;
-                CouplingGlobal *cglobal = new CouplingGlobal(fMeshVector[0]->Dimension(),ielcoarse,fMeshVector[0],fK0,fK1);
-                cglobal->SetNStateVariables(fMeshVector[2]->NState());
-                cglobal->SetGlobalXsi(fLocalIntPointToGlobalXsi[iel]);
-                cglobal->SetGlobalElemCorresp(fLocalIntPointToGlobalElement[iel]);
-                fGlobalElToLocalEl[ielcoarse].insert(index-1);
-                auto *el = fMeshVector[0]->ElementVec()[ielcoarse]->Clone();
-                el->SetMesh(fMeshVector[2]);
-                el->SetWeakForm(cglobal);
-                el->setConnectivity(fMeshVector[2]->ElementVec()[iel]->getConnectivityIndices());
-                fMeshVector[2]->ElementVec().push_back(el);
-            }
-        }
-    }
-    
-    std::cout <<" Testsd " << std::endl;
-
-}
-
-
-
-//------------------------------------------------------------------------------
-//-------------------------COMPUTE ELEMENT REGIONS/BOXES------------------------
-//------------------------------------------------------------------------------
-
-void Arlequin::SetElementBoxes() {
-    
-    int DIM = fMeshVector[0]->Dimension();
-    VecInt connec;
-    VecDouble xk(3), Xk(3);
-
-    //Compute element boxes for coarse model
-    //Only function for straight elements
-    for (int jel = 0; jel < fMeshVector[0]->NElements(); jel++){
-        connec = fMeshVector[0]->Reference()->ElementVec()[jel] -> getGeometricNodes();
-        int ncorner = fMeshVector[0]->ElementVec()[jel]->Reference()->NCornerNodes();
-        VecDouble xi(ncorner), yi(ncorner), zi(ncorner);
-        for (int i = 0; i < ncorner; i++){
-            xi[i] = fMeshVector[0]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(0);        
-            yi[i] = fMeshVector[0]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(1);        
-            zi[i] = fMeshVector[0]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(2);        
-        }
-        xk[0] = xi.minCoeff();
-        Xk[0] = xi.maxCoeff();
-        xk[1] = yi.minCoeff();
-        Xk[1] = yi.maxCoeff();
-        xk[2] = zi.minCoeff();
-        Xk[2] = zi.maxCoeff();      
-        
-        fMeshVector[0]->ElementVec()[jel] -> Reference() -> setIntersectionParameters(xk, Xk);
-    };
-
-    //Compute element boxes for fine model
-    //Only function for straight elements
-    for (int jel = 0; jel < fMeshVector[1]->NElements(); jel++){
-        connec = fMeshVector[1]->Reference()->ElementVec()[jel] -> getGeometricNodes();
-        int ncorner = fMeshVector[1]->ElementVec()[jel]->Reference()->NCornerNodes();
-        VecDouble xi(ncorner), yi(ncorner), zi(ncorner);
-        for (int i = 0; i < ncorner; i++){
-            xi[i] = fMeshVector[1]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(0);        
-            yi[i] = fMeshVector[1]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(1);        
-            zi[i] = fMeshVector[1]->Reference()->NodeVec()[connec[i]] -> getCoordinateValue(2);        
-        }
-        xk[0] = xi.minCoeff();
-        Xk[0] = xi.maxCoeff();
-        xk[1] = yi.minCoeff();
-        Xk[1] = yi.maxCoeff();
-        xk[2] = zi.minCoeff();
-        Xk[2] = zi.maxCoeff();      
-        
-        fMeshVector[1]->ElementVec()[jel] -> Reference() -> setIntersectionParameters(xk, Xk);
-    };
-
-    return;
-};
-
-
-//------------------------------------------------------------------------------
-//-------------------COMPUTE NODAL CORRESPONDECE WITH ELEMENTS------------------
-//------------------------------------------------------------------------------
-
-void Arlequin::searchNodeCorrespondence(VecDouble &x,CompMesh *cmesh, 
-                                        int &elCorr, VecDouble &xsiCorr, int elSearch){
-    
-    const int DIM = cmesh->Dimension();
-    const int notFound = 150000;
-    elCorr = notFound;
-    xsiCorr.fill(1.e50);
-
-    const double t1 = -1.e-2;   // tolerance outside the parametric domain
-    const double t2 =  1. - t1;
-
-    VecDouble xsi(DIM), x_(DIM), deltaX(DIM), deltaXsi(DIM);
-
-    // Newton search of the parametric coordinates of x in element el; returns
-    // true if x lies inside the element (within the tolerance t1).
-    auto tryElement = [&](Element *el) -> bool {
-        const VecInt &nodes = el->Reference()->getGeometricNodes();
-        auto &integdata = el->IntegrationData();
-
-        if (el->Type() == ETriangle) xsi.fill(1./3.);
-        else xsi.setZero();
-
-        // x_ = x(xsi), with phi and the jacobian evaluated at xsi
-        auto mapToX = [&](){
-            integdata.fAdimCoord = xsi;
-            el->Reference()->ComputeJacobianSearch(integdata);
-            x_.setZero();
-            const int nElNodes = integdata.fPhi.size();
-            for (int i = 0; i < nElNodes; i++){
-                const VecDouble &xint = cmesh->Reference()->NodeVec()[nodes[i]]->getCoordinates();
-                for (int k = 0; k < DIM; k++) x_[k] += xint[k] * integdata.fPhi[i];
-            }
-        };
-        mapToX();
-
-        double error = 1.e6;
-        int iterations = 0;
-        while ((error > 1.e-8) && (iterations < 4)) {
-            iterations++;
-            deltaX = x - x_;
-            deltaXsi = integdata.fA0Inv*deltaX;
-            xsi += deltaXsi;
-            mapToX();   // phi and jacobian at the NEW xsi
-            error = deltaXsi.norm();
-        }
-
-        bool inside = false;
-        switch (el->Type())
-        {
-        case ETriangle:
-            inside = (xsi[0] >= t1) && (xsi[1] >= t1) && ((1. - xsi[0] - xsi[1]) >= t1) &&
-                     (xsi[0] <= t2) && (xsi[1] <= t2) && ((1. - xsi[0] - xsi[1]) <= t2);
-            break;
-        case EQuadrilateral:
-            inside = (xsi[0] >= t1-1.) && (xsi[1] >= t1-1.) &&
-                     (xsi[0] <= t2) && (xsi[1] <= t2);
-            break;
-        default:
+void Arlequin::SetUp(){
+    for (int imesh = 0; imesh < 2; imesh++){
+        if (fMeshVector[imesh]->Dimension() != 1){
+            std::cout << "Arlequin: only one dimensional problems are implemented\n";
             PanicButton();
-            break;
         }
-        if (inside){
-            xsiCorr = xsi;
-            elCorr = el->Index();
-        }
-        return inside;
-    };
-
-    // Starting element: the given one, or the first element of the mesh dimension
-    Element *elemsearch = nullptr;
-    if (cmesh->ElementVec()[elSearch]->Dimension() != DIM){
-        for (int i=0; i<cmesh->NElements(); i++){
-            if(cmesh->ElementVec()[i]->Dimension() != DIM) continue;
-            elemsearch = cmesh->ElementVec()[i];
-            break;
-        }
-    } else {
-        elemsearch = cmesh->ElementVec()[elSearch];
+    }
+    if (fMeshVector[0]->NState() != fMeshVector[1]->NState()){
+        std::cout << "Arlequin: the global and the local models must have the same state variables\n";
+        PanicButton();
+    }
+    if (fGlueZoneThickness <= 0.){
+        std::cout << "Arlequin: the thickness of the gluing zone must be positive\n";
+        PanicButton();
     }
 
-    if (tryElement(elemsearch)) return;
+    for (int imesh = 0; imesh < 2; imesh++){
+        fBox[imesh].assign(fMeshVector[imesh]->NElements(), {0.,0.});
+        for (int iel : VolumeElements(imesh)) fBox[imesh][iel] = ElementBox(fMeshVector[imesh]->ElementVec()[iel]);
+    }
 
-    const int nEl = fFirstSearch ? cmesh->NElements()
-                                 : elemsearch->Reference()->getNumberOfNeighborElements();
-    for (int jel = 0; jel < nEl; jel++){
-        const int iel = fFirstSearch ? jel : elemsearch->Reference()->getNeighborElement(jel);
+    ComputeGlueBoundary();
+    BuildMultiplierMesh();
+    SetWeightFunctions();
+    ComputeIntersections();
+
+    std::cout << "ARLEQUIN - gluing zone: " << fMultiplierToLocal.size() << " elements, "
+              << fMeshVector[2]->NGlobalDOF() << " multiplier DOFs, " << NIntersections()
+              << " intersections with the global elements" << std::endl;
+}
+
+std::vector<int> Arlequin::VolumeElements(int imesh){
+    std::vector<int> els;
+    CompMesh *cmesh = fMeshVector[imesh];
+    for (int iel = 0; iel < cmesh->NElements(); iel++){
         Element *el = cmesh->ElementVec()[iel];
-        if (el->Dimension() != DIM) continue;
-
-        // Check if the node is inside the element box
-        std::pair<VecDouble,VecDouble> XK = el->Reference()->getXIntersectionParameter();
-        if ((x[0] < XK.first[0]) || (x[0] > XK.second[0]) ||
-            (x[1] < XK.first[1]) || (x[1] > XK.second[1])) continue;
-
-        if (tryElement(el)) return;
+        if (el && el->Dimension() == cmesh->Dimension()) els.push_back(iel);
     }
+    return els;
+}
 
-    std::cout << "PROBLEM SEARCHING NODE CORRESPONDENCE " << std::endl;
-    PanicButton();
-};
-
-//------------------------------------------------------------------------------
-//--------COMPUTE NODAL CORRESPONDECE OF FINE NODES WITH COARSE ELEMENTS--------
-//------------------------------------------------------------------------------
-
-void Arlequin::setNodalCorrespondenceFine() {
-
-    int DIM = fMeshVector[0]->Dimension();
-    int DEG = fMeshVector[0]->GetDefaultOrder();
-    //FINE MESH
-    for (int inode = 0; inode < fMeshVector[2]->Reference()->NNodes(); inode++) {
-        
-        VecDouble x = fMeshVector[2]->Reference()->NodeVec()[inode] -> getCoordinates();
-
-        int elCorr = 0;
-        VecDouble xsiCorr(DIM);
-        searchNodeCorrespondence(x, fMeshVector[0],elCorr,xsiCorr,fNodeLocalToElementGlobal[inode]);
-        
-        fNodeLocalToElementGlobal[inode]=elCorr;
-        fNodeLocalToXsiGlobal[inode]=xsiCorr;
-        // fMeshVector[2]->NodeVec()[inode] -> setNodalCorrespondence(elCorr,xsiCorr);             
-        // }
-
-        // std::cout << "INODE " << nodesGlueZoneFine_[inode] << " " << elCorr << " " << xsiCorr[0] << " " << xsiCorr[1] << std::endl;
-   
-        // std::cout << "CORRESP " << elCorr << " " << corresp.first << std::endl 
-                  // << xsiCorr[0] << " " << xsiCorr[1] << " " << corresp.second[0] << " " << corresp.second[1] << std::endl;
-
-        
-            
-        // std::cout << "corresp " << corresp.first 
-        //           << " " << corresp.second(0) << " " << corresp.second(1)
-        //           << std::endl;
-
-    };
-
-    // for (int i=0; i<fMeshVector[1]->NNodes(); i++){
-    //     int elem = fMeshVector[1]->NodeVec()[i] -> getNodalElemCorrespondence();
-    //     xsi = fMeshVector[1]->NodeVec()[i] -> getNodalXsiCorrespondence();
-    //     std::cout << "node " << i << " elem " << elem 
-    //               << " " << xsi(0) << " " << xsi(1) << std::endl;
-    // };
-
-    //Compute correspondence of integration points
-    //int numberIntPoints = fMeshVector[1]->ElementVec()[0] -> getNumberOfIntegrationPoints();
-    //if (rank == 0) std::cout << "Int Points " << numberIntPoints << std::endl;
-
-    for (int ielem = 0; ielem < fMeshVector[2]->NElements(); ielem++) {
-        auto *el = fMeshVector[2]->ElementVec()[ielem];
-        VecInt connec = fMeshVector[2]->ElementVec()[ielem] -> getConnectivityIndices();
-        int nElNodes = connec.size();
-        VecDouble x1(nElNodes), x2(nElNodes), x3(nElNodes);
-        
-        
-        for (int i = 0; i < nElNodes; i++){
-            VecDouble x = fMeshVector[2]->Reference()->NodeVec()[connec[i]] -> getCoordinates();
-            // VecDouble xp = fMeshVector[2]->NodeVec()[connec[i]] -> getPreviousCoordinates();
-            
-            x1[i] = x[0];//alpha_f * x[0] + (1. - alpha_f) * xp[0];
-            x2[i] = x[1];//alpha_f * x[1] + (1. - alpha_f) * xp[1];
-            if (DIM == 3) x3[i] = x[2];//alpha_f * x[2] + (1. - alpha_f) * xp[2];
-        };
-
-        // std::cout << "XX1 " << x2 << " " << x22 << " " << x222 << std::endl;
-
-        int numberIntPoints = fMeshVector[2]->ElementVec()[ielem] -> getNumberOfIntegrationPoints();
-        for (int i = 0; i < numberIntPoints; i++){
-
-            VecDouble x(DIM);
-            
-            x[0] = el->InterpolateVariable(x1,i);
-            x[1] = el->InterpolateVariable(x2,i);
-
-            int elCorr = 0;
-            VecDouble xsiCorr(DIM);
-
-            if (fLocalIntPointToGlobalElement[ielem].size()==0) {
-                fLocalIntPointToGlobalElement[ielem].resize(numberIntPoints);
-                fLocalIntPointToGlobalElement[ielem].setZero();
-            };
-            if (fLocalIntPointToGlobalXsi[ielem].rows()==0) {
-                fLocalIntPointToGlobalXsi[ielem].resize(numberIntPoints,DIM);
-                fLocalIntPointToGlobalXsi[ielem].setZero();
-            }
-            searchNodeCorrespondence(x,fMeshVector[0],elCorr,xsiCorr,
-                                     fLocalIntPointToGlobalElement[ielem][i]);
-                            
-            fLocalIntPointToGlobalElement[ielem][i] = elCorr;
-            fLocalIntPointToGlobalXsi[ielem](i,0)=xsiCorr[0];
-            fLocalIntPointToGlobalXsi[ielem](i,1)=xsiCorr[1];
-            if (DIM == 3)fLocalIntPointToGlobalXsi[ielem](i,2)=xsiCorr[2];
-        };
-
-    }; 
-    fFirstSearch = false;
-
-};
-
-//------------------------------------------------------------------------------
-//--------------------SETS THE COUPLING ZONE IN COARSE MODEL--------------------
-//------------------------------------------------------------------------------
-double Arlequin::ShortestDistance(VecDouble &point, VecDouble &startSeg, VecDouble &endSeg){
-
-    VecDouble lineSegment = endSeg - startSeg;
-    VecDouble pointToLineSegment = point - startSeg;
-    
-    double dotPointToLine = lineSegment.dot(pointToLineSegment);
-
-    if (dotPointToLine < 0){
-        // Closest point is 'start', so the distance is negative
-        double dist = sqrt(pow(startSeg[0]-point[0],2)+pow(startSeg[1]-point[1],2)+pow(startSeg[2]-point[2],2));
-        return -dist;
+std::pair<REAL,REAL> Arlequin::ElementBox(Element *el){
+    GeoMesh *gmesh = el->Reference()->Mesh();
+    REAL xmin = 1.e300, xmax = -1.e300;
+    for (int i = 0; i < el->Reference()->NGeometricNodes(); i++){
+        const REAL x = gmesh->NodeVec()[el->Reference()->getGeometricNodes()[i]]->getCoordinateValue(0);
+        xmin = std::min(xmin, x);
+        xmax = std::max(xmax, x);
     }
+    return {xmin, xmax};
+}
 
-    double dotLineSeg = lineSegment.dot(lineSegment);
+int Arlequin::NIntersections() const {
+    int n = 0;
+    for (const auto &v : fIntersections) n += static_cast<int>(v.size());
+    return n;
+}
 
-    if (dotPointToLine > dotLineSeg){
-        // Closest point is 'end', so the distance is positive
-        double dist = sqrt(pow(endSeg[0]-point[0],2)+pow(endSeg[1]-point[1],2)+pow(endSeg[2]-point[2],2));
-        return dist;
+//------------------------------------------------------------------------------
+//------------------------------------GEOMETRY----------------------------------
+//------------------------------------------------------------------------------
+
+bool Arlequin::InverseMap(Element *el, const VecDouble &x, VecDouble &xi){
+    // Newton iterations on x(xi) = x, along the tangent of the line
+    IntPointData &data = el->IntegrationData();
+    xi.setZero(el->Dimension());
+    for (int it = 0; it < 30; it++){
+        data.fAdimCoord = xi;
+        el->Reference()->ComputeJacobian(data);
+        const Eigen::Vector3d t = data.fAxes0.col(0).head(3);
+        Eigen::Vector3d dx;
+        for (int k = 0; k < 3; k++) dx[k] = (k < x.size() ? x[k] : 0.) - data.fX[k];
+        const REAL dxi = t.dot(dx) / t.squaredNorm();
+        xi[0] += dxi;
+        if (std::fabs(dxi) < 1.e-14) break;
     }
+    return xi[0] >= -1. - 1.e-8 && xi[0] <= 1. + 1.e-8;
+}
 
-    // Closest point is between 'start' and 'end'
-    double t = dotPointToLine / dotLineSeg;
-    VecDouble closest(3);
-    closest[0] = startSeg[0] + lineSegment[0] * t;
-    closest[1] = startSeg[1] + lineSegment[1] * t;
-    closest[2] = startSeg[2] + lineSegment[2] * t;
-    double dist = sqrt(pow(closest[0]-point[0],2)+pow(closest[1]-point[1],2)+pow(closest[2]-point[2],2));
-    // Determine the orientation of the line segment and adjust the sign of the distance
-    VecDouble crossProduct(3);
-    crossProduct[0] = pointToLineSegment[1] * lineSegment[2] - pointToLineSegment[2] * lineSegment[1];
-    crossProduct[1] = pointToLineSegment[2] * lineSegment[0] - pointToLineSegment[0] * lineSegment[2];
-    crossProduct[2] = pointToLineSegment[0] * lineSegment[1] - pointToLineSegment[1] * lineSegment[0];
-    double orientationZ = crossProduct[2] > 0 ? 1.: -1.;
-    // double orientation = lineSegment[0] * pointToLineSegment[1] - pointToLineSegment[0] * lineSegment[1];
-
-    if (orientationZ < 0)
-        return -dist; // Negative distance if the orientation is counter-clockwise
-    else
-        return dist;  // Positive distance if the orientation is clockwise
-
-};
-
-
-void Arlequin::setSignaledDistance(){
-
-    int nSegments = fMeshVector[0]->GetDefaultOrder();
-
-    //Fine mesh nodes
-    for (int ino = 0; ino < fMeshVector[1]->Reference()->NNodes(); ino++){
-        VecDouble x = fMeshVector[1]->Reference()->NodeVec()[ino] -> getCoordinates();
-        fLocalSignaledDistance[ino] = 1.e15;
-
-        for (int i = 0; i < fMeshVector[1]->NElements(); i++){
-            auto *el = fMeshVector[1]->ElementVec()[i];
-
-            if (fGlueMatID.find(el->GetWeakForm()->Id())==fGlueMatID.end()) continue;
-            VecInt bconnec = el -> getConnectivityIndices();
-            
-            // Loop over the 1D element segments
-            switch (nSegments){
-            case 1:
-                {
-                    VecDouble start(3),end(3);
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[0]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[1]] -> getCoordinates();
-                    double dist = ShortestDistance(x,start,end);
-                    if (fabs(dist)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist;
-                        }   
-                    }
-                }
-                break;
-            case 2:
-                {
-                    VecDouble start(3),end(3);
-                    //Segment 1
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[0]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    double dist1 = ShortestDistance(x,start,end);
-                    //Segment 2
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[1]] -> getCoordinates();
-                    double dist2 = ShortestDistance(x,start,end);
-
-                    if (fabs(dist1)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist1;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist1;
-                        }
-                    }
-                    if (fabs(dist2)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist2;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist2;
-                        }
-                    }
-                }
-                break;
-            case 3:
-                {
-                    VecDouble start(4),end(4);
-                    //Segment 1
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[0]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    double dist1 = ShortestDistance(x,start,end);
-                    //Segment 2
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[3]] -> getCoordinates();
-                    double dist2 = ShortestDistance(x,start,end);
-                    //Segment 3
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[3]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[1]] -> getCoordinates();
-                    double dist3 = ShortestDistance(x,start,end);
-
-                    if (fabs(dist1)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist1;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist1;
-                        }
-                    }
-                    if (fabs(dist2)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist2;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist2;
-                        }
-                    }
-                    if (fabs(dist3)<fabs(fLocalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fLocalSignaledDistance[ino] = -dist3;
-                        } else {
-                            fLocalSignaledDistance[ino] = dist3;
-                        }
-                    }
-                }
-                break;
-            
-            default:
+void Arlequin::ComputeGlueBoundary(){
+    fGlueBoundary.clear();
+    CompMesh *local = fMeshVector[1];
+    GeoMesh *gmesh = local->Reference();
+    if (!fGlueMatID.empty()){
+        // the geometric elements (points) of the given materials
+        for (GeoElement *gel : gmesh->ElementVec()){
+            if (!gel || fGlueMatID.find(gel->Material()) == fGlueMatID.end()) continue;
+            if (gel->Dimension() != 0){
+                std::cout << "Arlequin: in 1D the gluing boundary is made of points\n";
                 PanicButton();
-                break;
             }
+            fGlueBoundary.push_back(gmesh->NodeVec()[gel->getGeometricNodes()[0]]->getCoordinates());
         }
-    }
-
-    //Coarse mesh nodes
-    for (int ino = 0; ino < fMeshVector[0]->Reference()->NNodes(); ino++){
-        VecDouble x = fMeshVector[0]->Reference()->NodeVec()[ino] -> getCoordinates();
-        fGlobalSignaledDistance[ino] = 1.e15;
-
-        for (int i = 0; i < fMeshVector[1]->NElements(); i++){
-            auto *el = fMeshVector[1]->ElementVec()[i];
-
-            if (fGlueMatID.find(el->GetWeakForm()->Id())==fGlueMatID.end()) continue;
-            VecInt bconnec = el -> getConnectivityIndices();
-            
-            // Loop over the 1D element segments
-            switch (nSegments){
-            case 1:
-                {
-                    VecDouble start(3),end(3);
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[0]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[1]] -> getCoordinates();
-                    double dist = ShortestDistance(x,start,end);
-                    if (fabs(dist)<fabs(fGlobalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fGlobalSignaledDistance[ino] = -dist;
-                        } else {
-                            fGlobalSignaledDistance[ino] = dist;
-                        }
-                    }
-                }
-                break;
-            case 2:
-                {
-                    VecDouble start(3),end(3);
-                    //Segment 1
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[0]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    double dist1 = ShortestDistance(x,start,end);
-                    //Segment 2
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[2]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[3]] -> getCoordinates();
-                    double dist2 = ShortestDistance(x,start,end);
-                    //Segment 3
-                    start = fMeshVector[1]->Reference()->NodeVec()[bconnec[3]] -> getCoordinates();
-                    end = fMeshVector[1]->Reference()->NodeVec()[bconnec[1]] -> getCoordinates();
-                    double dist3 = ShortestDistance(x,start,end);
-                    
-                    if (fabs(dist1)<fabs(fGlobalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fGlobalSignaledDistance[ino] = -dist1;
-                        } else {
-                            fGlobalSignaledDistance[ino] = dist1;
-                        }
-                    }
-                    if (fabs(dist2)<fabs(fGlobalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fGlobalSignaledDistance[ino] = -dist2;
-                        } else {
-                            fGlobalSignaledDistance[ino] = dist2;
-                        }
-                    }
-                    if (fabs(dist3)<fabs(fGlobalSignaledDistance[ino])){
-                        if (fInvertSignaledDistance){
-                            fGlobalSignaledDistance[ino] = -dist3;
-                        } else {
-                            fGlobalSignaledDistance[ino] = dist3;
-                        }
-                    }
-                }
-                break;
-            
-            default:
-                PanicButton();
-                break;
-            }
-        }
-    }
-
-    for (int jel = 0; jel < fMeshVector[0]->NElements(); jel++){
-        if(fMeshVector[0]->ElementVec()[jel]->Dimension()!=fMeshVector[0]->Dimension())continue;
-        auto connect = fMeshVector[0]->ElementVec()[jel]->getConnectivityIndices();
-        VecDouble distfunction(connect.size());
-        for (int i = 0; i < connect.size(); i++){
-            distfunction[i] = fGlobalSignaledDistance[connect[i]];
-        }
-        fMeshVector[0]->ElementVec()[jel] -> ComputeIntPointDistFunction(distfunction);        
-    };
-    for (int jel = 0; jel < fMeshVector[1]->NElements(); jel++){
-        if(fMeshVector[1]->ElementVec()[jel]->Dimension()!=fMeshVector[1]->Dimension())continue;
-        auto connect = fMeshVector[1]->ElementVec()[jel]->getConnectivityIndices();
-        VecDouble distfunction(connect.size());
-        for (int i = 0; i < connect.size(); i++){
-            distfunction[i] = fLocalSignaledDistance[connect[i]];
-        }
-        fMeshVector[1]->ElementVec()[jel] -> ComputeIntPointDistFunction(distfunction);        
-    };
-    // // for (int jel = 0; jel < fMeshVector[1]->NElements(); jel++){
-    // //     fMeshVector[1]->ElementVec()[jel] -> ComputeIntPointDistFunction();        
-    // // };
-    
-};
-
-//------------------------------------------------------------------------------
-//--------------------SETS THE COUPLING ZONE IN COARSE MODEL--------------------
-//------------------------------------------------------------------------------
-
-void Arlequin::setCouplingZone(){
-
-    // double dist;
-    int flag;
-    int nodesCZ[fMeshVector[1]->Reference()->NNodes()];
-    int nodesCZ2[fMeshVector[0]->Reference()->NNodes()];
-
-    double lim1 = 0.06251;
-    double lim2 = 0.93749;
-    double tick = 0.01249;
-
-    for (int i = 0; i < fMeshVector[1]->Reference()->NNodes(); i++) nodesCZ[i] = 0;    
-    int index = 0;
-
-    
-
-    //Defines a criterion to select the elements that are in the glue zone
-    for (int jel = 0; jel < fMeshVector[1]->NElements(); jel++){
-        if (fMeshVector[1]->ElementVec()[jel]->Dimension() != fMeshVector[1]->Dimension()) continue; 
-        VecInt connec = fMeshVector[1]->ElementVec()[jel] -> getConnectivityIndices();
-        flag = 0;
-        int nElNodes = connec.size();
-        for (int ino = 0; ino < nElNodes; ino++){
-            VecDouble x = fMeshVector[1]->Reference()->NodeVec()[connec[ino]] -> getCoordinates();
-            double dist = fLocalSignaledDistance[connec[ino]];
-            //  std::cout << "DIST " << dist << std::endl;
-            if (fabs(dist) <= fGlueZoneThickness + 0.001) flag++;
-            
-        };
-
-        if (flag == nElNodes) {
-            CouplingLocal *clocal = new CouplingLocal(fMeshVector[0]->Dimension(),jel,fMeshVector[1],fK0,fK1);
-            auto *el = fMeshVector[1]->ElementVec()[jel]->Clone();
-            el->SetMesh(fMeshVector[2]);
-            clocal->SetNStateVariables(fMeshVector[2]->NState());
-            el->SetWeakForm(clocal);
-            fMeshVector[2]->ElementVec().push_back(el);
-            fGluingElementIndex.insert(el->Index()); 
-        };        
-    };
-    int nElNodes = 0;
-    //Defines which nodes are in the glue zone
-    numElemGlueZoneFine = fMeshVector[2]->NElements();
-    for (int i = 0; i < numElemGlueZoneFine; i++){
-        auto elcoup = fMeshVector[2]->ElementVec()[i];
-        CouplingLocal * coupling = dynamic_cast<CouplingLocal*> (elcoup->GetWeakForm());
-        auto locindex = coupling->GetLocalIndex();
-        VecInt connec = fMeshVector[1]->ElementVec()[locindex] -> getConnectivityIndices();
-        nElNodes = connec.size();
-        for (int ino = 0; ino < nElNodes; ino++) nodesCZ[connec[ino]]++;
-    };
-
-    //Compute number of nodes in the glue zone
-    // numNodesGlueZoneFine = 0;
-    std::map<int,int> FineToGluing;
-    int nodeindex = 0;
-    for (int i = 0; i < fMeshVector[1]->Reference()->NNodes(); i++){
-        if(nodesCZ[i] > 0) {
-            // numNodesGlueZoneFine++;
-            auto x = fMeshVector[1]->Reference()->NodeVec()[i]->getCoordinates();
-            Node *node = new Node(x,nodeindex);
-            fMeshVector[2]->Reference()->NodeVec().push_back(node);
-            FineToGluing[i] = nodeindex;
-            nodeindex++;
-        };
-    };
-
-
-    std::cout << "GLUE ZONE - Number of Nodes = " 
-              << fMeshVector[2]->Reference()->NNodes() 
-              << " - Number of Elements = " 
-              << fMeshVector[2]->NElements() << std::endl;
-    
-
-    for (int i = 0; i < fMeshVector[2]->NElements(); i++){
-        auto *el =fMeshVector[2]->ElementVec()[i];
-        auto connec1 = el->getConnectivityIndices();
-        
-        VecInt connecAux(nElNodes);
-        CouplingLocal * coupling = dynamic_cast<CouplingLocal*> (el->GetWeakForm());
-        auto locindex = coupling->GetLocalIndex();
-
-        VecInt connec = fMeshVector[1]->ElementVec()[locindex] -> getConnectivityIndices();
-        
-        // for (int ino = 0; ino < numNodesGlueZoneFine; ino++)
-        for (int k = 0; k < nElNodes; k++) connecAux[k] = FineToGluing[connec[k]];
-            // if (nodesGlueZoneFine_[ino] == connec[k]) connecAux[k] = ino;
-
-        fMeshVector[2]->ElementVec()[i] -> setConnectivity(connecAux);
-    };
-
-     
-};
-
-
-//------------------------------------------------------------------------------
-//---------------------------SETS THE WEIGHT FUNCTION---------------------------
-//------------------------------------------------------------------------------
-double Arlequin::GlobalWeightFunction(double dist){
-
-    if (dist < 0){
-        return 1.;
-        //if (fabs(r) < 1.e-5) wFuncValue = 0.5;
     } else {
-        if (dist >= fGlueZoneThickness*1.01){
-            return fArlequinEpsilon;
+        // the boundary of the local mesh: corners that belong to a single element
+        std::map<int,int> count;
+        for (int iel : VolumeElements(1)){
+            GeoElement *gel = local->ElementVec()[iel]->Reference();
+            for (int i = 0; i < gel->NCornerNodes(); i++) count[gel->getGeometricNodes()[i]]++;
+        }
+        for (auto &[node, n] : count){
+            if (n == 1) fGlueBoundary.push_back(gmesh->NodeVec()[node]->getCoordinates());
+        }
+    }
+    if (fGlueBoundary.empty()){
+        std::cout << "Arlequin: the gluing boundary is empty\n";
+        PanicButton();
+    }
+}
+
+REAL Arlequin::GlueDistance(const VecDouble &x, REAL *dddx){
+    REAL dmin = 1.e300;
+    REAL dir = 0.;
+    for (const VecDouble &xb : fGlueBoundary){
+        const REAL d = std::fabs(x[0] - xb[0]);
+        if (d < dmin){
+            dmin = d;
+            dir = x[0] >= xb[0] ? 1. : -1.;
+        }
+    }
+    if (dddx) *dddx = dir;
+    return dmin;
+}
+
+int Arlequin::LocateLocal(const VecDouble &x, VecDouble *xi){
+    for (int iel : VolumeElements(1)){
+        const auto &box = fBox[1][iel];
+        const REAL tol = kTol * std::max(1., box.second - box.first);
+        if (x[0] < box.first - tol || x[0] > box.second + tol) continue;
+        if (!xi) return iel;
+        if (InverseMap(fMeshVector[1]->ElementVec()[iel], x, *xi)) return iel;
+    }
+    return -1;
+}
+
+REAL Arlequin::LocalWeightOfDistance(REAL d, REAL *dad){
+    if (dad) *dad = 0.;
+    const REAL l = fGlueZoneThickness;
+    if (d > l * (1. + 1.e-8)) return 1. - fEpsilon;
+    switch (fWeightType){
+        case ArlequinWeightType::kConstant:
+            return 0.5;
+        case ArlequinWeightType::kLinear:
+            if (dad) *dad = (1. - fEpsilon) / l;
+            return (1. - fEpsilon) * std::min(d, l) / l;
+    }
+    return 0.5;
+}
+
+REAL Arlequin::LocalWeight(const VecDouble &x){
+    if (LocateLocal(x) < 0) return 0.;
+    return LocalWeightOfDistance(GlueDistance(x));
+}
+
+REAL Arlequin::GlobalWeight(const VecDouble &x){
+    return 1. - LocalWeight(x);
+}
+
+VecDouble Arlequin::LocalWeightGradient(const VecDouble &x){
+    VecDouble g = VecDouble::Zero(3);
+    REAL dddx = 0., dad = 0.;
+    const REAL d = GlueDistance(x, &dddx);
+    LocalWeightOfDistance(d, &dad);
+    g[0] = dad * dddx;
+    return g;
+}
+
+//------------------------------------------------------------------------------
+//------------------------------MULTIPLIER MESH---------------------------------
+//------------------------------------------------------------------------------
+
+void Arlequin::BuildMultiplierMesh(){
+    CompMesh *local = fMeshVector[1];
+    GeoMesh *localGeo = local->Reference();
+
+    // gluing zone: local elements whose nodes are all in it
+    fMultiplierToLocal.clear();
+    for (int iel : VolumeElements(1)){
+        GeoElement *gel = local->ElementVec()[iel]->Reference();
+        bool inside = true;
+        for (int i = 0; i < gel->NGeometricNodes() && inside; i++){
+            const VecDouble &x = localGeo->NodeVec()[gel->getGeometricNodes()[i]]->getCoordinates();
+            inside = GlueDistance(x) <= fGlueZoneThickness * (1. + 1.e-8) + kTol;
+        }
+        if (inside) fMultiplierToLocal.push_back(iel);
+    }
+    if (fMultiplierToLocal.empty()){
+        std::cout << "Arlequin: no local element in the gluing zone (thickness smaller than the elements?)\n";
+        PanicButton();
+    }
+
+    // geometric mesh of the gluing zone: copies of the local elements (same node order, so the
+    // parametric coordinates of a multiplier element are those of its local element) with only
+    // the nodes they use (an isoparametric mesh creates a connect per node)
+    delete fMultiplierGeoMesh;
+    fMultiplierGeoMesh = new GeoMesh();
+    fMultiplierGeoMesh->SetDimension(local->Dimension());
+    std::map<int,int> nodeMap;
+    for (int iel : fMultiplierToLocal){
+        GeoElement *gel = local->ElementVec()[iel]->Reference();
+        for (int i = 0; i < gel->NGeometricNodes(); i++){
+            const int node = gel->getGeometricNodes()[i];
+            if (nodeMap.count(node)) continue;
+            VecDouble x = localGeo->NodeVec()[node]->getCoordinates();
+            const int index = static_cast<int>(fMultiplierGeoMesh->NodeVec().size());
+            fMultiplierGeoMesh->NodeVec().push_back(new Node(x, index));
+            nodeMap[node] = index;
+        }
+    }
+    const int matid = 1;
+    for (int iel : fMultiplierToLocal){
+        GeoElement *gel = local->ElementVec()[iel]->Reference();
+        VecInt nodes(gel->NGeometricNodes());
+        for (int i = 0; i < nodes.size(); i++) nodes[i] = nodeMap[gel->getGeometricNodes()[i]];
+        const int index = static_cast<int>(fMultiplierGeoMesh->ElementVec().size());
+        int mat = matid;
+        fMultiplierGeoMesh->ElementVec().push_back(CopyGeoElement(gel, index, nodes, fMultiplierGeoMesh, mat));
+    }
+    GmshTools::BuildNeighbourInformation(fMultiplierGeoMesh);
+
+    // computational mesh of the multipliers: the space of the local mesh
+    delete fMeshVector[2];
+    CompMesh *mult = new CompMesh(fMultiplierGeoMesh, local->GetApproxType());
+    mult->Dimension() = local->Dimension();
+    mult->SetDefaultOrder(local->GetDefaultOrder());
+    mult->InsertMaterial(new ArlequinMultiplier(matid, local->Dimension(), local->NState()));
+    mult->AutoBuild();
+    fMeshVector[2] = mult;
+}
+
+//------------------------------------------------------------------------------
+//-------------------------------WEIGHT FUNCTIONS-------------------------------
+//------------------------------------------------------------------------------
+
+void Arlequin::SetWeightFunctions(){
+    // Points where the weight functions are not smooth: the gluing boundary (d = 0) and the end of
+    // the gluing zone (d = l). The elements that contain them in their interior are integrated by a
+    // composite rule over their parts (the rule of the element in each part): otherwise the kink
+    // (or jump) of the weights inside the elements spoils the rates of the elements of order >= 2
+    std::vector<REAL> breaks;
+    for (const VecDouble &xb : fGlueBoundary){
+        breaks.push_back(xb[0]);
+        breaks.push_back(xb[0] - fGlueZoneThickness);
+        breaks.push_back(xb[0] + fGlueZoneThickness);
+    }
+    for (int imesh = 0; imesh < 2; imesh++){
+        for (int iel : VolumeElements(imesh)){
+            Element *el = fMeshVector[imesh]->ElementVec()[iel];
+            const auto &box = fBox[imesh][iel];
+            const REAL tol = 1.e-8 * (box.second - box.first);
+            std::vector<REAL> cuts;
+            for (REAL xc : breaks){
+                if (xc <= box.first + tol || xc >= box.second - tol) continue;
+                VecDouble x = VecDouble::Zero(3), xic(1);
+                x[0] = xc;
+                InverseMap(el, x, xic);
+                cuts.push_back(xic[0]);
+            }
+            if (!cuts.empty()){
+                cuts.push_back(-1.);
+                cuts.push_back(1.);
+                std::sort(cuts.begin(), cuts.end());
+                cuts.erase(std::unique(cuts.begin(), cuts.end(), [](REAL a, REAL b){ return std::fabs(a-b) < 1.e-12; }), cuts.end());
+                const int nbase = el->getNumberOfIntegrationPoints();
+                const int nparts = static_cast<int>(cuts.size()) - 1;
+                MatrixDouble points(nbase*nparts, 1);
+                VecDouble weights(nbase*nparts);
+                for (int ip = 0; ip < nparts; ip++){
+                    VecDouble s(nbase), w(nbase);
+                    IntRule1d::gauleg(cuts[ip], cuts[ip+1], s, w);
+                    points.block(ip*nbase, 0, nbase, 1) = s;
+                    weights.segment(ip*nbase, nbase) = w;
+                }
+                el->SetIntegrationRule(points, weights);
+            }
+
+            IntPointData &data = el->IntegrationData();
+            const int npts = el->getNumberOfIntegrationPoints();
+            VecDouble xi(el->Dimension());
+            for (int ip = 0; ip < npts; ip++){
+                for (int k = 0; k < xi.size(); k++) xi[k] = el->IntegPointCoordinate(ip, k);
+                data.fAdimCoord = xi;
+                el->Reference()->ComputeJacobian(data);
+                const VecDouble x = data.fX;
+                const REAL alpha = imesh == 0 ? GlobalWeight(x) : LocalWeightOfDistance(GlueDistance(x));
+                el->setIntegPointWeightFunction(ip, alpha);
+            }
+        }
+    }
+}
+
+void Arlequin::ComputeIntersections(){
+    // global elements whose interval overlaps (with a positive length) each multiplier element
+    fIntersections.assign(fMultiplierToLocal.size(), {});
+    const std::vector<int> globalEls = VolumeElements(0);
+    for (size_t im = 0; im < fMultiplierToLocal.size(); im++){
+        const auto &bm = fBox[1][fMultiplierToLocal[im]];
+        const REAL tol = kTol * std::max(1., bm.second - bm.first);
+        for (int iel : globalEls){
+            const auto &bg = fBox[0][iel];
+            const REAL a = std::max(bm.first, bg.first), b = std::min(bm.second, bg.second);
+            if (b - a > tol) fIntersections[im].push_back(iel);
+        }
+        if (fIntersections[im].empty()){
+            std::cout << "Arlequin: a gluing element is outside the global mesh\n";
+            PanicButton();
+        }
+    }
+}
+
+//------------------------------------------------------------------------------
+//-----------------------------------ASSEMBLY-----------------------------------
+//------------------------------------------------------------------------------
+
+void Arlequin::AssembleCoupling(MatrixType *mat, const int start[3], bool matrix, bool rhs){
+    CompMesh *global = fMeshVector[0], *local = fMeshVector[1], *mult = fMeshVector[2];
+    const int ns = mult->NState();
+
+    // stabilization: residuals of the models of the Poisson problem (-Laplacian(u) = f)
+    const bool stab = fStabilization != ArlequinStabilization::kNone;
+    const bool gradStab = fStabilization == ArlequinStabilization::kResidualGradient;
+    Poisson *poisson = dynamic_cast<Poisson *>(local->ElementVec()[fMultiplierToLocal[0]]->GetWeakForm());
+    if (stab && (!poisson || ns != 1)){
+        std::cout << "Arlequin: the stabilization is implemented for the Poisson problem only\n";
+        PanicButton();
+    }
+    // weights of the residuals of the local (w1) and global (w0) models
+    const REAL w1 = fStabResidual == ArlequinResidual::kGlobal ? 0. : (fStabResidual == ArlequinResidual::kBoth ? 0.5 : 1.);
+    const REAL w0 = fStabResidual == ArlequinResidual::kLocal ? 0. : (fStabResidual == ArlequinResidual::kBoth ? 0.5 : 1.);
+    // second derivatives of the multipliers by the elements (GLS with the H1 coupling)
+    const bool needD2L = stab && !gradStab && fK1 != 0.;
+
+    // derivative of alpha_1 at x (alpha_0' = -alpha_1'; piecewise linear weights)
+    auto alphaPrime = [this](const VecDouble &x){
+        REAL dddx = 0., dad = 0.;
+        LocalWeightOfDistance(GlueDistance(x, &dddx), &dad);
+        return dad * dddx;
+    };
+
+    std::vector<int> eqL, eq1, eq0;
+    MatrixDouble UL, U1, U0, GL, G1, G0, DL, D1, D0;
+    MatrixDouble B1, B0, S0, SLL, SL1;
+    VecDouble FL, lapL;
+    VecDouble xi(1), xi0(1);
+
+    for (size_t im = 0; im < fMultiplierToLocal.size(); im++){
+        Element *elL = mult->ElementVec()[im];
+        Element *el1 = local->ElementVec()[fMultiplierToLocal[im]];
+        GlobalEquations(elL, start[2], eqL);
+        GlobalEquations(el1, start[1], eq1);
+        Coefficients(elL, ns, UL);
+        Coefficients(el1, ns, U1);
+        const int nL = UL.cols(), n1 = U1.cols();
+        const int pL = ElementOrder(elL, mult->GetDefaultOrder());
+        const int p1 = ElementOrder(el1, local->GetDefaultOrder());
+
+        // ---- coupling with the local model and stabilization (multiplier terms and residual of
+        //      the local model), on the multiplier element
+        B1.setZero(ns*nL, ns*n1);
+        SLL.setZero(ns*nL, ns*nL);
+        SL1.setZero(ns*nL, ns*n1);
+        FL.setZero(ns*nL);
+        const auto box = fBox[1][fMultiplierToLocal[im]];
+        const REAL h = (box.second - box.first) / pL;
+        // tau = c h^2 (GLS), c h^4 (gradient of the residual: |mu'| ~ |mu|/h, so both forms have the
+        // same strength on the oscillating multipliers; with h^2 the gradient form would perturb the
+        // gluing constraint by O(h^p) and lose one order)
+        const REAL tau = gradStab ? fStabCoef * h * h * h * h : fStabCoef * h * h;
+        {
+            const int npts = std::max(pL, p1) + 3;
+            VecDouble s(npts), w(npts);
+            IntRule1d::gauleg(-1., 1., s, w);
+            for (int ip = 0; ip < npts; ip++){
+                xi[0] = s[ip];
+                if (gradStab){
+                    ShapeDerivatives1D(elL, s[ip], pL, DL);
+                    if (w1 != 0.) ShapeDerivatives1D(el1, s[ip], p1, D1);
+                }
+                Evaluate(elL, xi, needD2L);
+                Evaluate(el1, xi);
+                const IntPointData &dL = elL->IntegrationData();
+                const IntPointData &d1 = el1->IntegrationData();
+                const REAL WJ = w[ip] * dL.fJacA0;
+                GlobalGradients(elL, GL);
+                GlobalGradients(el1, G1);
+                for (int i = 0; i < nL; i++){
+                    for (int j = 0; j < n1; j++){
+                        const REAL c = WJ * (fK0 * dL.fPhi[i] * d1.fPhi[j] + fK1 * GL.col(i).dot(G1.col(j)));
+                        for (int k = 0; k < ns; k++) B1(ns*i+k, ns*j+k) += c;
+                    }
+                }
+                if (!stab) continue;
+
+                const REAL ap = alphaPrime(dL.fX);
+                const REAL c = tau * WJ;
+                if (!gradStab){
+                    // GLS: L(mu) (w1 r_1 + w0 r_0), r_m = L(lambda) + alpha_1' u_m'
+                    if (fK1 != 0.) Laplacian(elL, lapL);
+                    else lapL.setZero(nL);
+                    for (int i = 0; i < nL; i++){
+                        const REAL Li = fK0 * dL.fPhi[i] - fK1 * lapL[i];
+                        for (int j = 0; j < nL; j++){
+                            const REAL Lj = fK0 * dL.fPhi[j] - fK1 * lapL[j];
+                            SLL(i,j) -= c * (w0 + w1) * Li * Lj;
+                        }
+                        for (int j = 0; j < n1; j++) SL1(i,j) -= c * w1 * Li * ap * G1(0,j);
+                    }
+                } else {
+                    // gradient of the residual: mu' (w1 r_1' + w0 r_0'),
+                    // r_m' = k0 lambda' - k1 lambda''' + alpha_1' u_m''
+                    for (int i = 0; i < nL; i++){
+                        const REAL Di = DL(1,i);
+                        for (int j = 0; j < nL; j++){
+                            SLL(i,j) -= c * (w0 + w1) * Di * (fK0 * DL(1,j) - fK1 * DL(3,j));
+                        }
+                        if (w1 != 0.){
+                            for (int j = 0; j < n1; j++) SL1(i,j) -= c * w1 * Di * ap * D1(2,j);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- coupling with the global model (and the residual of the global model in the
+        //      stabilization), on the intersections with the global elements
+        std::vector<std::tuple<int,MatrixDouble,MatrixDouble>> blocks0;
+        for (int ig : fIntersections[im]){
+            Element *el0 = global->ElementVec()[ig];
+            const auto &bg = fBox[0][ig];
+            const REAL a = std::max(box.first, bg.first), b = std::min(box.second, bg.second);
+            // the intersection in the parametric coordinate of the multiplier element
+            VecDouble xa = VecDouble::Zero(3), xb = VecDouble::Zero(3), xia(1), xib(1);
+            xa[0] = a;
+            xb[0] = b;
+            InverseMap(elL, xa, xia);
+            InverseMap(elL, xb, xib);
+            Coefficients(el0, ns, U0);
+            const int n0 = U0.cols();
+            const int p0 = ElementOrder(el0, global->GetDefaultOrder());
+            B0.setZero(ns*nL, ns*n0);
+            S0.setZero(ns*nL, ns*n0);
+            const bool stab0 = stab && w0 != 0.;
+
+            const int npts = std::max(pL, p0) + 3;
+            VecDouble s(npts), w(npts);
+            IntRule1d::gauleg(std::min(xia[0], xib[0]), std::max(xia[0], xib[0]), s, w);
+            for (int ip = 0; ip < npts; ip++){
+                xi[0] = s[ip];
+                Evaluate(elL, xi, stab0 && needD2L);
+                const IntPointData &dL = elL->IntegrationData();
+                const REAL WJ = w[ip] * dL.fJacA0;
+                const VecDouble x = dL.fX;
+                InverseMap(el0, x, xi0);
+                if (stab0 && gradStab) ShapeDerivatives1D(el0, xi0[0], p0, D0);
+                Evaluate(el0, xi0);
+                const IntPointData &d0 = el0->IntegrationData();
+                GlobalGradients(elL, GL);
+                GlobalGradients(el0, G0);
+                for (int i = 0; i < nL; i++){
+                    for (int j = 0; j < n0; j++){
+                        const REAL c = WJ * (fK0 * dL.fPhi[i] * d0.fPhi[j] + fK1 * GL.col(i).dot(G0.col(j)));
+                        for (int k = 0; k < ns; k++) B0(ns*i+k, ns*j+k) += c;
+                    }
+                }
+                if (!stab0) continue;
+
+                // u_0 part of w0 r_0 (GLS: alpha_1' u_0'; gradient: alpha_1' u_0'')
+                const REAL c = tau * WJ * w0 * alphaPrime(x);
+                if (!gradStab){
+                    if (fK1 != 0.) Laplacian(elL, lapL);
+                    else lapL.setZero(nL);
+                    for (int i = 0; i < nL; i++){
+                        const REAL Li = fK0 * dL.fPhi[i] - fK1 * lapL[i];
+                        for (int j = 0; j < n0; j++) S0(i,j) -= c * Li * G0(0,j);
+                    }
+                } else {
+                    for (int i = 0; i < nL; i++){
+                        for (int j = 0; j < n0; j++) S0(i,j) -= c * GL(0,i) * D0(2,j);
+                    }
+                }
+            }
+            blocks0.emplace_back(ig, B0, S0);
+        }
+
+        // ---- global system: rows u_0 (+B0^T lambda), u_1 (-B1^T lambda),
+        //      lambda ((B0 + S_L0) u_0 + (S_L1 - B1) u_1 + S_LL lambda = -F_L, written as residual)
+        const VecDouble lambda = Eigen::Map<const VecDouble>(UL.data(), UL.size());
+        const VecDouble u1 = Eigen::Map<const VecDouble>(U1.data(), U1.size());
+        VecDouble RL = FL - SLL * lambda - SL1 * u1 + B1 * u1;
+        if (matrix){
+            const MatrixDouble KL1 = SL1 - B1;
+            for (int i = 0; i < ns*nL; i++){
+                for (int j = 0; j < ns*n1; j++){
+                    REAL v = KL1(i,j), vt = -B1(i,j);
+                    if (v != 0.) mat->AddValueMatrix(eqL[i], eq1[j], v);
+                    if (vt != 0.) mat->AddValueMatrix(eq1[j], eqL[i], vt);
+                }
+                for (int j = 0; j < ns*nL; j++){
+                    REAL v = SLL(i,j);
+                    if (v != 0.) mat->AddValueMatrix(eqL[i], eqL[j], v);
+                }
+            }
+        }
+        if (rhs){
+            const VecDouble R1 = B1.transpose() * lambda;
+            for (int j = 0; j < ns*n1; j++){
+                REAL v = R1[j];
+                mat->AddValueRhs(eq1[j], v);
+            }
+        }
+        for (auto &[ig, B, S] : blocks0){
+            Element *el0 = global->ElementVec()[ig];
+            GlobalEquations(el0, start[0], eq0);
+            Coefficients(el0, ns, U0);
+            const VecDouble u0 = Eigen::Map<const VecDouble>(U0.data(), U0.size());
+            const MatrixDouble KL0 = B + S;
+            RL -= KL0 * u0;
+            if (matrix){
+                for (int i = 0; i < B.rows(); i++){
+                    for (int j = 0; j < B.cols(); j++){
+                        REAL v = KL0(i,j), vt = B(i,j);
+                        if (v != 0.) mat->AddValueMatrix(eqL[i], eq0[j], v);
+                        if (vt != 0.) mat->AddValueMatrix(eq0[j], eqL[i], vt);
+                    }
+                }
+            }
+            if (rhs){
+                const VecDouble R0 = -B.transpose() * lambda;
+                for (int j = 0; j < B.cols(); j++){
+                    REAL v = R0[j];
+                    mat->AddValueRhs(eq0[j], v);
+                }
+            }
+        }
+        if (rhs){
+            for (int i = 0; i < ns*nL; i++){
+                REAL v = RL[i];
+                mat->AddValueRhs(eqL[i], v);
+            }
+        }
+    }
+}
+
+//------------------------------------------------------------------------------
+//--------------------------------POST PROCESSING-------------------------------
+//------------------------------------------------------------------------------
+
+VecDouble Arlequin::ComputeError(const std::function<void(const VecDouble &, VecDouble &, MatrixDouble &)> &exact){
+    // errors[0..1]: Arlequin solution; [2..3]: u_0 outside the local model; [4..5]: u_1; [6]: gap
+    VecDouble err = VecDouble::Zero(7);
+    VecDouble uex(3);
+    MatrixDouble duex(3,3);
+    MatrixDouble U, G;
+    VecDouble xi(1);
+
+    // integrates over [xia, xib] of the parametric coordinate of el the squared errors of el
+    auto integrate = [&](Element *el, REAL xia, REAL xib, REAL &eL2, REAL &eH1){
+        Coefficients(el, 1, U);
+        const int npts = 12;
+        VecDouble s(npts), w(npts);
+        IntRule1d::gauleg(xia, xib, s, w);
+        for (int ip = 0; ip < npts; ip++){
+            xi[0] = s[ip];
+            Evaluate(el, xi);
+            const IntPointData &d = el->IntegrationData();
+            const REAL WJ = w[ip] * d.fJacA0;
+            GlobalGradients(el, G);
+            uex.setZero();
+            duex.setZero();
+            exact(d.fX, uex, duex);
+            const REAL u = U.row(0).dot(d.fPhi);
+            const REAL du = U.row(0).dot(G.row(0));
+            eL2 += (u - uex[0]) * (u - uex[0]) * WJ;
+            eH1 += (du - duex(0,0)) * (du - duex(0,0)) * WJ;
+        }
+    };
+
+    // local model domain (union of the local element intervals)
+    std::vector<std::pair<REAL,REAL>> localIntervals;
+    for (int iel : VolumeElements(1)) localIntervals.push_back(fBox[1][iel]);
+
+    // u_0 on the parts of its elements outside the local model (1D: the element interval minus
+    // the local intervals)
+    for (int iel : VolumeElements(0)){
+        Element *el = fMeshVector[0]->ElementVec()[iel];
+        std::vector<std::pair<REAL,REAL>> parts = {fBox[0][iel]};
+        for (const auto &li : localIntervals){
+            std::vector<std::pair<REAL,REAL>> next;
+            for (const auto &p : parts){
+                if (li.second <= p.first || li.first >= p.second){ next.push_back(p); continue; }
+                if (li.first > p.first) next.push_back({p.first, li.first});
+                if (li.second < p.second) next.push_back({li.second, p.second});
+            }
+            parts = next;
+        }
+        for (const auto &p : parts){
+            if (p.second - p.first < kTol) continue;
+            VecDouble xa = VecDouble::Zero(3), xb = VecDouble::Zero(3), xia(1), xib(1);
+            xa[0] = p.first;
+            xb[0] = p.second;
+            InverseMap(el, xa, xia);
+            InverseMap(el, xb, xib);
+            integrate(el, std::min(xia[0], xib[0]), std::max(xia[0], xib[0]), err[2], err[3]);
+        }
+    }
+    // u_1 in the local model
+    for (int iel : VolumeElements(1)){
+        integrate(fMeshVector[1]->ElementVec()[iel], -1., 1., err[4], err[5]);
+    }
+    // gap u_0 - u_1 in the gluing zone
+    MatrixDouble U0, U1;
+    for (size_t im = 0; im < fMultiplierToLocal.size(); im++){
+        Element *el1 = fMeshVector[1]->ElementVec()[fMultiplierToLocal[im]];
+        Coefficients(el1, 1, U1);
+        const int npts = 12;
+        VecDouble s(npts), w(npts);
+        IntRule1d::gauleg(-1., 1., s, w);
+        for (int ip = 0; ip < npts; ip++){
+            xi[0] = s[ip];
+            Evaluate(el1, xi);
+            const REAL WJ = w[ip] * el1->IntegrationData().fJacA0;
+            const VecDouble x = el1->IntegrationData().fX;
+            const REAL u1 = U1.row(0).dot(el1->IntegrationData().fPhi);
+            for (int ig : fIntersections[im]){
+                Element *el0 = fMeshVector[0]->ElementVec()[ig];
+                VecDouble xi0(1);
+                if (!InverseMap(el0, x, xi0)) continue;
+                Coefficients(el0, 1, U0);
+                Evaluate(el0, xi0);
+                const REAL u0 = U0.row(0).dot(el0->IntegrationData().fPhi);
+                err[6] += (u0 - u1) * (u0 - u1) * WJ;
+                break;
+            }
+        }
+    }
+    err[0] = err[2] + err[4];
+    err[1] = err[3] + err[5];
+    for (int k = 0; k < err.size(); k++) err[k] = std::sqrt(err[k]);
+    return err;
+}
+
+REAL Arlequin::MultiplierError(const std::function<REAL(const VecDouble &)> &lambdaExact){
+    REAL err = 0.;
+    MatrixDouble UL;
+    VecDouble xi(1);
+    for (Element *el : fMeshVector[2]->ElementVec()){
+        if (!el) continue;
+        Coefficients(el, 1, UL);
+        const int npts = 12;
+        VecDouble s(npts), w(npts);
+        IntRule1d::gauleg(-1., 1., s, w);
+        for (int ip = 0; ip < npts; ip++){
+            xi[0] = s[ip];
+            Evaluate(el, xi);
+            const IntPointData &d = el->IntegrationData();
+            const REAL e = UL.row(0).dot(d.fPhi) - lambdaExact(d.fX);
+            err += e * e * w[ip] * d.fJacA0;
+        }
+    }
+    return std::sqrt(err);
+}
+
+void Arlequin::PrintResults(const std::string &prefix,
+                            const std::function<void(const VecDouble &, VecDouble &, MatrixDouble &)> &exact,
+                            const std::function<REAL(const VecDouble &)> &lambdaExact, int npts){
+    // .vtu files of the three models
+    const char *names[3] = {"_global", "_local", "_multiplier"};
+    for (int imesh = 0; imesh < 3; imesh++){
+        CompMesh *cmesh = fMeshVector[imesh];
+        std::vector<std::string> scalnames, vecnames;
+        bool printable = true;
+        if (imesh == 2){
+            for (auto &mat : cmesh->MaterialVector()){
+                auto *wf = dynamic_cast<ArlequinMultiplier *>(mat.second);
+                if (wf) wf->SetExactMultiplier(lambdaExact);
+            }
+            scalnames = {"Multiplier"};
+            vecnames = {"MultiplierDerivative"};
+            if (lambdaExact) scalnames.insert(scalnames.end(), {"ExactMultiplier", "MultiplierError"});
         } else {
-            // wFuncValue = 1. - (1. - epsilon) / lambda * r;
-            double wFuncValue = 0.5;
-            //wFuncValue = epsilon;
-            // wFuncValue = 1+3.*(epsilon-1.)/(lambda*lambda) * r * r
-            //     -2.*(epsilon-1.)/(lambda*lambda*lambda) * r * r * r;
-            
-            if (wFuncValue < fArlequinEpsilon) wFuncValue = fArlequinEpsilon;
-            return wFuncValue;
-        };
-    };
-
-
-}
-
-double Arlequin::LocalWeightFunction(double dist){
-    if (dist >= fGlueZoneThickness*1.01){
-        return 1. - fArlequinEpsilon;
-    } else {
-        // wFuncValue = (1. - epsilon) / lambda * r;
-        double wFuncValue = 0.5;
-        //wFuncValue = 1. - epsilon;
-        // wFuncValue = -3.*(epsilon-1.)/(lambda*lambda) * r * r
-        //         +2.*(epsilon-1.)/(lambda*lambda*lambda) * r * r * r;
-
-        if (wFuncValue > (1. - fArlequinEpsilon)) wFuncValue = 1. - fArlequinEpsilon;
-        return wFuncValue;
-    };  
-}
-
-
-void Arlequin::setWeightFunction(double val){
-    
-    double epsilon = fArlequinEpsilon;
-    double lambda = fGlueZoneThickness*1.01;
- 
-    for (int i = 0; i < fMeshVector[0]->NConnects(); i++){
-        
-        double r = fGlobalSignaledDistance[i];
-        double wFuncValue = GlobalWeightFunction(r);
-        fMeshVector[0]->ConnectVec()[i] -> setWeightFunction(wFuncValue);
-    };         
-
-    for (int jel = 0; jel < fMeshVector[0]->NElements(); jel++){
-        if(fMeshVector[0]->ElementVec()[jel]->Dimension() != fMeshVector[0]->Dimension()) continue;
-        for (int i = 0; i < fMeshVector[0]->ElementVec()[jel]->getNumberOfIntegrationPoints(); i++){
-            double dist = fMeshVector[0]->ElementVec()[jel]->GetIntPointDistFunction(i);
-            double wFuncValue = GlobalWeightFunction(dist);
-            fMeshVector[0]->ElementVec()[jel] -> setIntegPointWeightFunction(i,wFuncValue); 
+            // the volume weak forms must be Poisson (the names of the variables)
+            for (auto &mat : cmesh->MaterialVector()){
+                if (!mat.second || mat.second->Dimension() != cmesh->Dimension()) continue;
+                if (!dynamic_cast<Poisson *>(mat.second)) printable = false;
+            }
+            scalnames = {"Solution"};
+            vecnames = {"Derivative"};
+            if (exact){
+                scalnames.push_back("ExactSolution");
+                vecnames.push_back("ExactDerivative");
+            }
         }
-    };
-
-
-    for (int i=0; i<fMeshVector[1]->NConnects(); i++){
-        double r = fLocalSignaledDistance[i];
-        double wFuncValue = LocalWeightFunction(r);
-        fMeshVector[1]->ConnectVec()[i] -> setWeightFunction(wFuncValue);
-    };
-    
-    for (int jel = 0; jel < fMeshVector[1]->NElements(); jel++){
-        if(fMeshVector[1]->ElementVec()[jel]->Dimension() != fMeshVector[1]->Dimension()) continue;
-        for (int i = 0; i < fMeshVector[1]->ElementVec()[jel]->getNumberOfIntegrationPoints(); i++){
-            double dist = fMeshVector[1]->ElementVec()[jel]->GetIntPointDistFunction(i);
-            double wFuncValue = LocalWeightFunction(dist);
-            fMeshVector[1]->ElementVec()[jel] -> setIntegPointWeightFunction(i,wFuncValue);    
+        if (!printable){
+            std::cout << "Arlequin::PrintResults: .vtu output implemented for Poisson weak forms only\n";
+            continue;
         }
-            
-    };
+        VTUGenerator::PrintResults(cmesh, prefix + names[imesh], scalnames, vecnames);
+    }
 
-    // VTUGenerator::PrintResults(this,"ArlequinMesh");
-
-    return;
-};
+    // sampled values of the three models
+    std::ofstream out(prefix + ".dat");
+    out << std::scientific << std::setprecision(10);
+    const char *titles[3] = {"global model u_0", "local model u_1", "Lagrange multiplier lambda"};
+    MatrixDouble U, G;
+    VecDouble xi(1), u(3);
+    MatrixDouble du(3,3);
+    for (int imesh = 0; imesh < 3; imesh++){
+        CompMesh *cmesh = fMeshVector[imesh];
+        if (imesh > 0) out << "\n\n";
+        out << "# " << titles[imesh] << "\n# x value derivative weight exact exact_derivative\n";
+        for (Element *el : cmesh->ElementVec()){
+            if (!el || el->Dimension() != cmesh->Dimension()) continue;
+            Coefficients(el, cmesh->NState(), U);
+            for (int ip = 0; ip <= npts; ip++){
+                xi[0] = -1. + 2. * ip / npts;
+                Evaluate(el, xi);
+                GlobalGradients(el, G);
+                const IntPointData &d = el->IntegrationData();
+                const REAL value = U.row(0).dot(d.fPhi);
+                const REAL deriv = U.row(0).dot(G.row(0));
+                const REAL weight = imesh == 0 ? GlobalWeight(d.fX) : LocalWeightOfDistance(GlueDistance(d.fX));
+                REAL ex = 0., dex = 0.;
+                if (imesh < 2 && exact){
+                    u.setZero();
+                    du.setZero();
+                    exact(d.fX, u, du);
+                    ex = u[0];
+                    dex = du(0,0);
+                } else if (imesh == 2 && lambdaExact){
+                    ex = lambdaExact(d.fX);
+                }
+                out << d.fX[0] << " " << value << " " << deriv << " " << weight << " " << ex << " " << dex << "\n";
+            }
+            out << "\n";
+        }
+    }
+}

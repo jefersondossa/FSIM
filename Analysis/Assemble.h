@@ -11,10 +11,11 @@ namespace Assemble{
     void Arlequin(Analysis *fAnalysis);
     void ArlequinMatrix(Analysis *fAnalysis);
     void ArlequinVector(Analysis *fAnalysis);
+    /// Coupling (Lagrange multiplier) terms of the Arlequin model (see Arlequin::AssembleCoupling);
+    /// the starting equations of the meshes are those of the analysis (startDOF is not used)
     void Coupling(Analysis *fAnalysis, int startDOF = 0);
     void CouplingMatrix(Analysis *fAnalysis, int startDOF = 0);
     void CouplingVector(Analysis *fAnalysis, int startDOF = 0);
-    void stabilizeArlequin(Analysis *fAnalysis, std::vector<MatrixDouble> &Stiffness, std::vector<VecDouble> &Rhs, int &element);
 };
 
 
