@@ -111,6 +111,25 @@ public:
     void setIntegPointWeightFunction() override{
         PanicButton();
     }
+    /// The weight function (e.g. of an Arlequin model) of the integration point index of the rule
+    /// of the element (the rule of the first sub-element, whose integration data hold the weights
+    /// given to the weak form) is set in the element and in the sub-elements that have that point
+    /// (the other sub-elements keep their own rules until SetIntegrationRule)
+    void setIntegPointWeightFunction(int index, REAL val) override{
+        if (index < fIntegData.fWeightFunction.size()) fIntegData.fWeightFunction[index] = val;
+        for (Element *sub : fSubElements){
+            if (index < sub->getNumberOfIntegrationPoints()) sub->setIntegPointWeightFunction(index, val);
+        }
+    }
+    /// The element is integrated with the rule of its first sub-element: the rule is given to
+    /// all the sub-elements (same points for all the spaces)
+    void SetIntegrationRule(const MatrixDouble &points, const VecDouble &weights) override{
+        for (Element *sub : fSubElements) sub->SetIntegrationRule(points, weights);
+        const int npts = weights.size();
+        fIntegData.fWeightFunction.setOnes(npts);
+        fIntegData.fPrevWeightFunction.setOnes(npts);
+        fIntegData.fDistFunction.setZero(npts);
+    }
 
     int NSides() override{
         return fSubElements[0]->NSides();

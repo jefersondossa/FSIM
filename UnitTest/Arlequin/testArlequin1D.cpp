@@ -24,11 +24,12 @@
 // in the gluing zone). The stabilizations (GLS: tau int L(mu) r; gradient of the residual:
 // tau int grad(mu) . grad(r)) are checked with the residual of the local model, of the global model
 // and their average, with linear weights (with constant weights grad(alpha_1) = 0 in the gluing
-// zone and the three residuals coincide).
+// zone and the three residuals coincide). The multipliers in the space of the global model are
+// checked with coincident, nested (local h = global h / 2) and non-matching meshes.
 //
 // The results of the finest mesh of every case are written to
 // results_testArlequin1D/<case>_{global,local,multiplier}0.vtu and <case>.dat, with
-// <case> = p<order>_<iso|hier>_<coincident|nonmatching>_<coupling>[_<residual>][_linear]: u_0, u_1
+// <case> = p<order>_<iso|hier>_<coincident|nested|nonmatching>_<coupling>[_<residual>][_linear|_smooth][_globalmultipliers]: u_0, u_1
 // and the Lagrange multiplier, with the exact solution (and the exact multiplier
 // lambda = -alpha_1' u' for the L2 couplings); see Arlequin::PrintResults.
 
@@ -51,6 +52,7 @@ struct Coupling {
     ArlequinStabilization stab = ArlequinStabilization::kNone;
     ArlequinResidual residual = ArlequinResidual::kLocal;
     ArlequinWeightType weight = ArlequinWeightType::kLinear;
+    ArlequinMultiplierSpace multiplier = ArlequinMultiplierSpace::kLocal;
 
     std::string Name() const {
         std::string n = h1 ? "H1" : "L2";
@@ -59,6 +61,8 @@ struct Coupling {
         if (stab != ArlequinStabilization::kNone)
             n += residual == ArlequinResidual::kLocal ? "_local" : (residual == ArlequinResidual::kGlobal ? "_global" : "_both");
         if (weight == ArlequinWeightType::kLinear) n += "_linear";
+        if (weight == ArlequinWeightType::kSmooth) n += "_smooth";
+        if (multiplier == ArlequinMultiplierSpace::kGlobal) n += "_globalmultipliers";
         return n;
     }
 };
@@ -67,9 +71,17 @@ const Coupling kL2{false}, kH1{true}, kL2Stab{false, ArlequinStabilization::kGLS
 
 const std::string kResultDir = "results_testArlequin1D";
 
-std::string CaseName(int order, bool hierarchical, bool matching, const Coupling &coupling){
-    return "p" + std::to_string(order) + (hierarchical ? "_hier" : "_iso") + (matching ? "_coincident" : "_nonmatching")
-         + "_" + coupling.Name();
+/// Meshes: coincident (global h = 0.1/2^l, local elements = global elements of the patch), nested
+/// (local h = global h / 2) or non-matching (global h = 1/(7 2^l), local h = 0.05/2^l)
+enum class MeshType {kCoincident, kNested, kNonMatching};
+const MeshType kAllMeshes[] = {MeshType::kCoincident, MeshType::kNested, MeshType::kNonMatching};
+
+std::string Name(MeshType m){
+    return m == MeshType::kCoincident ? "coincident" : (m == MeshType::kNested ? "nested" : "nonmatching");
+}
+
+std::string CaseName(int order, bool hierarchical, MeshType mesh, const Coupling &coupling){
+    return "p" + std::to_string(order) + (hierarchical ? "_hier" : "_iso") + "_" + Name(mesh) + "_" + coupling.Name();
 }
 
 CompMesh *CreateCompMesh(GeoMesh *gmesh, int order, bool hierarchical, bool global){
@@ -93,14 +105,13 @@ CompMesh *CreateCompMesh(GeoMesh *gmesh, int order, bool hierarchical, bool glob
     return cmesh;
 }
 
-/// Errors of Arlequin::ComputeError for the refinement level (global h = 0.1/2^level for coincident
-/// meshes, 1/(7 2^level) for non-matching ones). The results are written with the prefix
-/// resultPrefix if it is not empty
-VecDouble Solve(int order, bool hierarchical, bool matching, const Coupling &coupling, int level, REAL &h,
+/// Errors of Arlequin::ComputeError for the refinement level. The results are written with the
+/// prefix resultPrefix if it is not empty
+VecDouble Solve(int order, bool hierarchical, MeshType mesh, const Coupling &coupling, int level, REAL &h,
                 const std::string &resultPrefix = ""){
     const int r = 1 << level;
-    const int nGlobal = matching ? 10 * r : 7 * r;
-    const int nLocal = matching ? 4 * r : 8 * r;
+    const int nGlobal = mesh == MeshType::kNonMatching ? 7 * r : 10 * r;
+    const int nLocal = mesh == MeshType::kCoincident ? 4 * r : 8 * r;
     h = 1. / nGlobal;
     const int geoOrder = hierarchical ? 1 : order;
     std::streambuf *coutBuf = std::cout.rdbuf(nullptr);
@@ -111,6 +122,7 @@ VecDouble Solve(int order, bool hierarchical, bool matching, const Coupling &cou
     arl.SetGlueZoneThickness(kGlueThickness);
     arl.SetEpsilon(1.e-3);
     arl.SetWeightType(coupling.weight);
+    arl.SetMultiplierSpace(coupling.multiplier);
     arl.SetStabilization(coupling.stab, 1., coupling.residual);
     arl.SetUp();
     LinearAnalysis an(&arl, SolverType::ELU, false);
@@ -133,15 +145,16 @@ VecDouble Solve(int order, bool hierarchical, bool matching, const Coupling &cou
     return arl.ComputeError(Exact);
 }
 
-void CheckRates(int order, bool hierarchical, bool matching, const Coupling &coupling){
+void CheckRates(int order, bool hierarchical, MeshType mesh, const Coupling &coupling){
+    const bool matching = mesh == MeshType::kCoincident;
     const std::string name = std::string("order ") + std::to_string(order) + (hierarchical ? " hierarchical" : " isoparametric")
-                           + (matching ? ", coincident" : ", non-matching") + " meshes, " + coupling.Name() + " coupling";
+                           + ", " + Name(mesh) + " meshes, " + coupling.Name() + " coupling";
     const int nlevels = 4;
     std::vector<REAL> h(nlevels);
     std::vector<VecDouble> err(nlevels);
     for (int level = 0; level < nlevels; level++){
-        const std::string prefix = level == nlevels - 1 ? CaseName(order, hierarchical, matching, coupling) : "";
-        err[level] = Solve(order, hierarchical, matching, coupling, level, h[level], prefix);
+        const std::string prefix = level == nlevels - 1 ? CaseName(order, hierarchical, mesh, coupling) : "";
+        err[level] = Solve(order, hierarchical, mesh, coupling, level, h[level], prefix);
     }
     const REAL rL2 = std::log(err[nlevels-2][0] / err[nlevels-1][0]) / std::log(h[nlevels-2] / h[nlevels-1]);
     const REAL rH1 = std::log(err[nlevels-2][1] / err[nlevels-1][1]) / std::log(h[nlevels-2] / h[nlevels-1]);
@@ -163,8 +176,8 @@ void CheckRates(int order, bool hierarchical, bool matching, const Coupling &cou
 TEST_CASE("Arlequin1D_Poisson_Isoparametric","[Arlequin][1D]")
 {
     for (int order : {1, 2, 3}){
-        for (bool matching : {true, false}){
-            for (const Coupling &c : {kL2, kH1, kL2Stab}) CheckRates(order, false, matching, c);
+        for (MeshType mesh : {MeshType::kCoincident, MeshType::kNonMatching}){
+            for (const Coupling &c : {kL2, kH1, kL2Stab}) CheckRates(order, false, mesh, c);
         }
     }
 }
@@ -172,8 +185,8 @@ TEST_CASE("Arlequin1D_Poisson_Isoparametric","[Arlequin][1D]")
 TEST_CASE("Arlequin1D_Poisson_Hierarchical","[Arlequin][1D]")
 {
     for (int order : {1, 2, 3, 4}){
-        for (bool matching : {true, false}){
-            for (const Coupling &c : {kL2, kH1, kL2Stab}) CheckRates(order, true, matching, c);
+        for (MeshType mesh : {MeshType::kCoincident, MeshType::kNonMatching}){
+            for (const Coupling &c : {kL2, kH1, kL2Stab}) CheckRates(order, true, mesh, c);
         }
     }
 }
@@ -184,12 +197,32 @@ TEST_CASE("Arlequin1D_Poisson_Stabilizations","[Arlequin][1D]")
     // global model and their average, linear weights
     for (int order : {1, 2, 3}){
         for (bool hierarchical : {false, true}){
-            for (bool matching : {true, false}){
+            for (MeshType mesh : {MeshType::kCoincident, MeshType::kNonMatching}){
                 for (ArlequinStabilization stab : {ArlequinStabilization::kGLS, ArlequinStabilization::kResidualGradient}){
                     for (bool h1 : {false, true}){
                         for (ArlequinResidual res : {ArlequinResidual::kLocal, ArlequinResidual::kGlobal, ArlequinResidual::kBoth}){
-                            CheckRates(order, hierarchical, matching, Coupling{h1, stab, res, ArlequinWeightType::kLinear});
+                            CheckRates(order, hierarchical, mesh, Coupling{h1, stab, res, ArlequinWeightType::kLinear});
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Arlequin1D_Poisson_GlobalMultipliers","[Arlequin][1D]")
+{
+    // multipliers in the space of the global model (L2 coupling), linear and smooth weights. With
+    // non-matching meshes the global elements are cut by the boundaries of the gluing zone, and the
+    // residual gradient stabilization with smooth weights loses the optimal H1 rate (not checked)
+    for (int order : {1, 2, 3}){
+        for (bool hierarchical : {false, true}){
+            for (MeshType mesh : kAllMeshes){
+                for (ArlequinWeightType weight : {ArlequinWeightType::kLinear, ArlequinWeightType::kSmooth}){
+                    for (ArlequinStabilization stab : {ArlequinStabilization::kNone, ArlequinStabilization::kGLS, ArlequinStabilization::kResidualGradient}){
+                        if (mesh == MeshType::kNonMatching && weight == ArlequinWeightType::kSmooth
+                            && stab == ArlequinStabilization::kResidualGradient) continue;
+                        CheckRates(order, hierarchical, mesh, Coupling{false, stab, ArlequinResidual::kLocal, weight, ArlequinMultiplierSpace::kGlobal});
                     }
                 }
             }

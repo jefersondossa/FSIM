@@ -74,7 +74,8 @@ void MixedStiffness(int dim, REAL WJ, REAL bulk, const MatrixDouble &D6, const T
 
 void MixedElasticity::ComputeStiffness(int &index, std::vector<IntPointData *> &data, MatrixDouble &Stiffness){
 
-    REAL WJ = data[0]->fWeight * data[0]->fJacA0;
+    // weight function of the energy (1, or the Arlequin weight of the model)
+    REAL WJ = data[0]->fWeight * data[0]->fJacA0 * data[0]->fWeightFunction[index];
     const int nphiU = data[0]->fPhi.size();
     const int ndofU = fDimension*nphiU;
     if (ndofU > kMaxStrainCols){
@@ -121,7 +122,8 @@ void MixedElasticity::ComputeResidual(int &index, std::vector<IntPointData *> &d
     int nphiU = data[0]->fPhi.size();
 
 
-    REAL WJ = data[0]->fWeight * data[0]->fJacA0;
+    // weight function of the energy (1, or the Arlequin weight of the model)
+    REAL WJ = data[0]->fWeight * data[0]->fJacA0 * data[0]->fWeightFunction[index];
     // MatrixDouble matB(3,2*nphi);
     // matB.setZero();
    

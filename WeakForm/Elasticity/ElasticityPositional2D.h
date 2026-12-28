@@ -22,12 +22,17 @@ protected:
     /// @return 2x2 second Piola-Kirchhoff stress tensor
     Matrix2R SPKStress(const SmallMatR &dy_dx) const;
 
-    /// @brief Subtracts the internal force vector int(S : dE/dy) from Rhs
+    /// @brief Subtracts the internal force vector int(S : dE/dy) from Rhs (times the weight function)
+    /// @param index integration point index
     /// @param data integration point data
     /// @param S second Piola-Kirchhoff stress (only the 2x2 in-plane block is used)
     /// @param Rhs residual vector
     template<class TStress>
-    void SubtractInternalForce(IntPointData &data, const TStress &S, VecDouble &Rhs) const;
+    void SubtractInternalForce(int index, IntPointData &data, const TStress &S, VecDouble &Rhs) const;
+
+    /// @brief Adds the body force (dead load per unit reference volume, the forcing function if
+    /// it is given) to Rhs, times the weight function
+    void AddBodyForce(int index, IntPointData &data, VecDouble &Rhs) const;
 
 public:
     //Positional elasticity 2D constructor

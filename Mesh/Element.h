@@ -130,7 +130,7 @@ public:
     /// @param int integration point index 
     /// @param REAL energy weight function value
     virtual void setIntegPointWeightFunction() = 0;
-    void setIntegPointWeightFunction(int index, REAL val){
+    virtual void setIntegPointWeightFunction(int index, REAL val){
         fIntegData.fWeightFunction[index] = val;
     };
 

@@ -21,10 +21,11 @@
 // Usage: arlequin1D [order] [approx: iso|hier] [mesh: coincident|nested|nonmatching]
 //                   [coupling: L2|H1|L2stab|H1stab|L2grad|H1grad]
 //                   [stabilization coefficient c: tau = c h^2 (GLS), c h^4 (gradient)]
-//                   [residual: local|global|both]
+//                   [residual: local|global|both] [power q of h in tau = c h^q of the gradient form, default 4]
+//                   [multiplier space: local|global, default local]
 // Without arguments every combination is run. The results of the finest mesh of every case are
 // written to results_arlequin1D/<case>_{global,local,multiplier}0.vtu and <case>.dat, with
-// <case> = p<order>_<iso|hier>_<mesh>_<coupling>: u_0, u_1 and the Lagrange multiplier lambda,
+// <case> = p<order>_<iso|hier>_<mesh>_<coupling>[_<residual>][_globalmult]: u_0, u_1 and the Lagrange multiplier lambda,
 // with the exact solution (and the exact multiplier for the L2 couplings); see
 // Arlequin::PrintResults.
 //------------------------------------------------------------------------------
@@ -63,6 +64,10 @@ const REAL kEpsilon = 1.e-3;
 REAL gStabCoef = 1.;
 // Residual of the stabilization (optional 6th argument)
 ArlequinResidual gStabResidual = ArlequinResidual::kLocal;
+// Power q of h in tau = c h^q of the residual gradient stabilization (optional 7th argument)
+int gGradTauPower = 4;
+// Space of the Lagrange multipliers: local or global model (optional 8th argument)
+ArlequinMultiplierSpace gMultiplierSpace = ArlequinMultiplierSpace::kLocal;
 const std::string kResultDir = "results_arlequin1D";
 
 // Material ids
@@ -171,6 +176,8 @@ Result Solve(int order, bool hierarchical, MeshType meshType, CouplingType coupl
     arl.SetEpsilon(kEpsilon);
     arl.SetWeightType(ArlequinWeightType::kLinear);
     arl.SetStabilization(Stabilization(coupling), gStabCoef, gStabResidual);
+    arl.SetResidualGradientPower(gGradTauPower);
+    arl.SetMultiplierSpace(gMultiplierSpace);
     arl.SetUp();
 
     // full system (the reduced solver needs invertible blocks of both models, and the local model
@@ -202,6 +209,7 @@ void RunStudy(int order, bool hierarchical, MeshType meshType, CouplingType coup
     std::cout << "\nOrder " << order << (hierarchical ? " hierarchical" : " isoparametric")
               << ", " << Name(meshType) << " meshes, " << Name(coupling) << " coupling";
     if (Stabilization(coupling) != ArlequinStabilization::kNone) std::cout << " (" << Name(gStabResidual) << " residual)";
+    if (gMultiplierSpace == ArlequinMultiplierSpace::kGlobal) std::cout << ", multipliers of the global model";
     std::cout << "\n";
     std::cout << std::setw(10) << "h_global" << std::setw(12) << "u L2" << std::setw(7) << "rate"
               << std::setw(12) << "u H1" << std::setw(7) << "rate" << std::setw(12) << "gap L2"
@@ -211,7 +219,8 @@ void RunStudy(int order, bool hierarchical, MeshType meshType, CouplingType coup
         const bool finest = level == nlevels - 1;
         const std::string prefix = finest ? kResultDir + "/p" + std::to_string(order) + (hierarchical ? "_hier_" : "_iso_")
                                             + Name(meshType) + "_" + Name(coupling)
-                                            + (Stabilization(coupling) != ArlequinStabilization::kNone ? "_" + Name(gStabResidual) : "") : "";
+                                            + (Stabilization(coupling) != ArlequinStabilization::kNone ? "_" + Name(gStabResidual) : "")
+                                            + (gMultiplierSpace == ArlequinMultiplierSpace::kGlobal ? "_globalmult" : "") : "";
         res.push_back(Solve(order, hierarchical, meshType, coupling, level, printLast && finest, prefix));
         const Result &r = res.back();
         std::cout << std::scientific << std::setprecision(3) << std::setw(10) << r.h
@@ -260,6 +269,8 @@ int main(int argc, char **argv){
         const std::string r = argv[6];
         gStabResidual = r == "global" ? ArlequinResidual::kGlobal : (r == "both" ? ArlequinResidual::kBoth : ArlequinResidual::kLocal);
     }
+    if (argc > 7) gGradTauPower = std::stoi(argv[7]);
+    if (argc > 8) gMultiplierSpace = std::string(argv[8]) == "global" ? ArlequinMultiplierSpace::kGlobal : ArlequinMultiplierSpace::kLocal;
 
     const int nlevels = 5;
     std::filesystem::create_directories(kResultDir);

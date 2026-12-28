@@ -37,7 +37,7 @@ void LinearAnalysis::UpdateSolution(){
     
     
 
-    if (fMeshVector[0]->NConnects() == 0){
+    if (fMeshVector.size() == 1 && fMeshVector[0]->NConnects() == 0){
         for (auto cel : this->MeshVector()[0]->ElementVec()){
             if (!cel) continue;
             std::vector<Connect *> c = cel->getConnectivity();
@@ -87,6 +87,7 @@ void LinearAnalysis::UpdateSolution(){
 }
 
 void LinearAnalysis::Run(){
+    fIncremental = false;
     std::cout << "Allocating problem..." << std::endl;
     std::clock_t t3 = std::clock();
     Compute();

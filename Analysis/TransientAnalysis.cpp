@@ -8,6 +8,10 @@ TransientAnalysis::TransientAnalysis(CompMesh *cmesh, SolverType stype, bool lin
 };
 
 
+TransientAnalysis::TransientAnalysis(Arlequin *arl, SolverType stype, bool linear, bool reduced) : NonLinearAnalysis(arl,stype,1.e-6,10,reduced){
+    IsLinear = linear;
+};
+
 void TransientAnalysis::Run(int nsteps){
 
     for (int i = 0; i < nsteps; i++){
@@ -39,7 +43,7 @@ void TransientAnalysis::Run(int nsteps){
             }
         }
         
-        VTUGenerator::PrintResults(this->MeshVector()[0],fFilename,fScalVars,fVectVars,{},i);
+        if (!fFilename.empty()) VTUGenerator::PrintResults(this->MeshVector()[0],fFilename,fScalVars,fVectVars,{},i);
         fGlobalMatrix->ZeroMatrix();
         fGlobalMatrix->ZeroRhs();
         fGlobalMatrix->ZeroSolution();

@@ -6,6 +6,17 @@
 #include "ArlequinRedSolverPETSc.h"
 #include "PETScMatrix.h"
 #include "EigenSpMatrix.h"
+#include "MixedCompMesh.h"
+
+std::vector<Connect *> Analysis::MeshConnects(CompMesh *cmesh){
+    MixedCompMesh *mixed = cmesh->NConnects() == 0 ? dynamic_cast<MixedCompMesh *>(cmesh) : nullptr;
+    if (!mixed) return cmesh->ConnectVec();
+    std::vector<Connect *> connects;
+    for (CompMesh *space : mixed->MeshVector()){
+        connects.insert(connects.end(), space->ConnectVec().begin(), space->ConnectVec().end());
+    }
+    return connects;
+}
 
 Analysis::Analysis(CompMesh *cmesh, SolverType stype){
     fMeshVector.resize(1);

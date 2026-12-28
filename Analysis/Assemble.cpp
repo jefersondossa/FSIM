@@ -105,7 +105,7 @@ namespace {
 void AssembleArlequinCoupling(Analysis *fAnalysis, bool matrix, bool rhs){
     const int start[3] = {0, fAnalysis->MeshVector()[0]->NGlobalDOF(),
                           fAnalysis->MeshVector()[0]->NGlobalDOF() + fAnalysis->MeshVector()[1]->NGlobalDOF()};
-    fAnalysis->ArlequinModel()->AssembleCoupling(fAnalysis->GlobalMatrix(), start, matrix, rhs);
+    fAnalysis->ArlequinModel()->AssembleCoupling(fAnalysis->GlobalMatrix(), start, matrix, rhs, fAnalysis->IncrementalForm());
 }
 } // namespace
 

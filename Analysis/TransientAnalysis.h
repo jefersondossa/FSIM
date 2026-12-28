@@ -16,6 +16,9 @@ private:
 public:
     TransientAnalysis() : NonLinearAnalysis(){};
     TransientAnalysis(CompMesh *cmesh, SolverType stype, bool linear = true);
+    /// Arlequin model: the time derivatives of the global and local models are updated, the
+    /// multipliers have none
+    TransientAnalysis(Arlequin *arl, SolverType stype, bool linear = true, bool reduced = true);
 
     void Run(int nsteps);
 

@@ -21,7 +21,7 @@ protected:
 public:
     NonLinearAnalysis() : LinearAnalysis(){};
     NonLinearAnalysis(CompMesh *cmesh, SolverType stype, REAL tol = 1.e-6, int maxIter = 10) : LinearAnalysis(cmesh,stype), fMaxIterations(maxIter), fTolerance(tol) {};
-    NonLinearAnalysis(Arlequin* arl, SolverType stype, REAL tol = 1.e-6, int maxIter = 10) : LinearAnalysis(arl,stype), fMaxIterations(maxIter), fTolerance(tol) {};
+    NonLinearAnalysis(Arlequin* arl, SolverType stype, REAL tol = 1.e-6, int maxIter = 10, bool reduced = true) : LinearAnalysis(arl,stype,reduced), fMaxIterations(maxIter), fTolerance(tol) {};
 
     void SetMaxIter(int maxiter){
         fMaxIterations = maxiter;

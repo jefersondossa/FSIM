@@ -54,11 +54,12 @@ Matrix2R ElasticityPositional2D::SPKStress(const SmallMatR &dy_dx) const{
 }
 
 template<class TStress>
-void ElasticityPositional2D::SubtractInternalForce(IntPointData &data, const TStress &S, VecDouble &Rhs) const{
+void ElasticityPositional2D::SubtractInternalForce(int index, IntPointData &data, const TStress &S, VecDouble &Rhs) const{
     // fDPhiX0 is (dim x nphi): dphi_dx(a,i) = d phi_a / d x_i
     auto dphi_dx = data.fDPhiX0.transpose();
     int nphi = data.fPhi.size();
-    const REAL j0 = data.fJacA0;
+    // weight function of the energy (1, or the Arlequin weight of the model)
+    const REAL j0 = data.fJacA0 * data.fWeightFunction[index];
 
     //dy_dx
     const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
@@ -79,6 +80,18 @@ void ElasticityPositional2D::SubtractInternalForce(IntPointData &data, const TSt
     }
 }
 
+void ElasticityPositional2D::AddBodyForce(int index, IntPointData &data, VecDouble &Rhs) const{
+    if (!fForceFunction) return;
+    VecDouble force(fNState);
+    force.setZero();
+    fForceFunction(data.fX, force);
+    const REAL WJ = data.fWeight * data.fJacA0 * data.fWeightFunction[index] * fThickness;
+    const int nphi = data.fPhi.size();
+    for (int a = 0; a < nphi; a++)
+        for (int k = 0; k < fDimension; k++)
+            Rhs[2 * a + k] += force[k] * data.fPhi[a] * WJ;
+}
+
 void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, MatrixDouble &Stiffness){
     if (!data.fNeedsDSol){
         data.fNeedsDSol = true;
@@ -89,8 +102,8 @@ void ElasticityPositional2D::ComputeStiffness(int &index, IntPointData &data, Ma
     
     auto dphi_dx = data.fDPhiX0.transpose();
 
-    //COMPUTE A1
-    REAL j0 = data.fJacA0;
+    //COMPUTE A1 (j0 includes the weight function of the energy: 1, or the Arlequin weight)
+    REAL j0 = data.fJacA0 * data.fWeightFunction[index];
 
     //dy_dx (deformation gradient)
     const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
@@ -165,7 +178,8 @@ void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, Vec
     // does not depend on state left behind by ComputeStiffness
     const SmallMatR dy_dx = data.fA1 * data.fA0Inv;
     const Matrix2R S = SPKStress(dy_dx);
-    SubtractInternalForce(data, S, Rhs);
+    SubtractInternalForce(index, data, S, Rhs);
+    AddBodyForce(index, data, Rhs);
 };
 
 
@@ -173,7 +187,8 @@ void ElasticityPositional2D::ComputeResidual(int &index, IntPointData &data, Vec
 
     // Same internal force as the overload above, with the stress given by the caller
     const MatrixDouble matStress = Stress.MatrixForm();
-    SubtractInternalForce(data, matStress, Rhs);
+    SubtractInternalForce(index, data, matStress, Rhs);
+    AddBodyForce(index, data, Rhs);
 };
 
 void ElasticityPositional2D::ComputeError(IntPointData &data, VecDouble &errors){

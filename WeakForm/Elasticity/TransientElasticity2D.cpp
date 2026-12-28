@@ -93,24 +93,24 @@ void TransientElasticity2D::UpdateTimeDerivatives(CompMesh *cmesh){
     case ENewmark:
         {
             for (int inode = 0; inode < cmesh->NConnects(); inode++){
+                Connect *c = cmesh->ConnectVec()[inode];
+                // all the values of the connect (nshape x nstate; none for a connect without
+                // shape functions, e.g. the edges of the hierarchical elements of order 1)
+                const VecDouble &disp = c->Solution();
+                if (disp.size() == 0) continue;
+                if (c->SolutionDTime().size() != disp.size()) c->AllocateTimeDerivatives();
+                const VecDouble acelPrev = c->SolutionDDTime();
+                const VecDouble velPrev = c->SolutionDTime();
+                const VecDouble &dispPrev = c->PrevSolution();
+
                 //Update Acceleration
-                auto acelPrev = cmesh->ConnectVec()[inode]->SolutionDDTime();
-                auto velPrev = cmesh->ConnectVec()[inode]->SolutionDTime();
-                auto dispPrev = cmesh->ConnectVec()[inode]->PrevSolution();
-                auto disp = cmesh->ConnectVec()[inode]->Solution();
-                VecDouble acelUpdated(2), velUpdated(2);
-                acelUpdated = (disp-dispPrev)/(fBeta*fTimeStep*fTimeStep) -
-                                velPrev/(fBeta*fTimeStep) -
-                                (1./(2.*fBeta) - 1.) * acelPrev; 
+                const VecDouble acelUpdated = (disp-dispPrev)/(fBeta*fTimeStep*fTimeStep) -
+                                              velPrev/(fBeta*fTimeStep) -
+                                              (1./(2.*fBeta) - 1.) * acelPrev;
 
                 //Update Velocity
-                velUpdated = velPrev + (1.-fGamma)*fTimeStep*acelPrev + fGamma*fTimeStep*acelUpdated;
-
-                cmesh->ConnectVec()[inode]->SetDSolutionDTime(0,velUpdated[0]);
-                cmesh->ConnectVec()[inode]->SetDSolutionDTime(1,velUpdated[1]);
-
-                cmesh->ConnectVec()[inode]->SetDSolutionDDTime(0,acelUpdated[0]);
-                cmesh->ConnectVec()[inode]->SetDSolutionDDTime(1,acelUpdated[1]);
+                c->SolutionDTime() = velPrev + (1.-fGamma)*fTimeStep*acelPrev + fGamma*fTimeStep*acelUpdated;
+                c->SolutionDDTime() = acelUpdated;
             }
         }
         break;

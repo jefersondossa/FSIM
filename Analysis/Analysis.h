@@ -29,10 +29,20 @@ protected:
     SolverType fSolverType;
     Arlequin* fArlequin = nullptr;
     bool fReducedArlequin = false;
+    /// Whether the system being assembled is written for the increment of the solution (Newton:
+    /// K dU = F - K(U) U, set by NonLinearAnalysis::Run) or for the solution itself (K U = F, set
+    /// by LinearAnalysis::Run, whose solution replaces the one of the connects). The Arlequin
+    /// coupling, which has no external force, contributes to the right hand side only in the
+    /// incremental form
+    bool fIncremental = false;
 
     //PetscVariable
     MatrixType       *fGlobalMatrix = nullptr;
     LinearSolver     *fSolver = nullptr;
+
+    /// Connects of a mesh: its own, or those of its spaces for a mesh without connects of its own
+    /// (MixedCompMesh, whose spaces hold the sequence numbers of the mixed mesh)
+    static std::vector<Connect *> MeshConnects(CompMesh *cmesh);
 
     /// Calls f(connect, istate, ishape, eq) for every DOF of every connect of every mesh,
     /// where eq is the global equation number used by the assembly:
@@ -42,7 +52,7 @@ protected:
         int nstartDOF = 0;
         for (int imesh = 0; imesh < static_cast<int>(fMeshVector.size()); imesh++){
             if (imesh > 0) nstartDOF += fMeshVector[imesh-1]->NGlobalDOF();
-            for (Connect *c : fMeshVector[imesh]->ConnectVec()){
+            for (Connect *c : MeshConnects(fMeshVector[imesh])){
                 if (!c) continue;
                 const int seqnum = c->GetSequenceNumber();
                 const int nstate = c->GetNStateVariables();
@@ -77,6 +87,7 @@ public:
     virtual void ComputeRhs() = 0;
     virtual void UpdateSolution() = 0;
     Arlequin *ArlequinModel(){return fArlequin;}
+    bool IncrementalForm() const {return fIncremental;}
 
     void Solve();
     void AllocateMonomodel();

@@ -108,6 +108,7 @@ PetscErrorCode NonLinearAnalysis::FormJacobian(SNES snes,Vec u,Mat A, Mat B,void
 #endif
 
 void NonLinearAnalysis::Run(){
+    fIncremental = true;
     
     REAL NRL2norm = 1000.;
     int iteration = 0;

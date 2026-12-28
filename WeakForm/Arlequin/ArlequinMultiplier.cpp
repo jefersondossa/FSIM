@@ -1,4 +1,5 @@
 #include "ArlequinMultiplier.h"
+#include <algorithm>
 #include <iostream>
 #include "IntPointData.h"
 
@@ -19,7 +20,7 @@ int ArlequinMultiplier::VariableIndex(const std::string &name) const{
 
 int ArlequinMultiplier::NSolutionVariables(int var) const{
     switch (var){
-        case 1: return fNState;
+        case 1: return fNState == 1 ? 1 : std::max(3, fNState);   // vectors: 3 components (.vtu)
         case 2: return 3;
         case 3:
         case 4: return 1;
