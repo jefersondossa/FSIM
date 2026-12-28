@@ -1,4 +1,9 @@
 #include "Stokes.h"
+#include "Element.h"
+#include "ShapeTriangleLin.h"
+#include "ShapeQuadrilateralLin.h"
+#include "ShapeTetrahedronLin.h"
+#include "ShapeHexahedron.h"
 
 //Class constructor
 Stokes::Stokes(int matid, int dim, REAL density, REAL viscosity) : WeakForm() {
@@ -11,9 +16,60 @@ Stokes::Stokes(int matid, int dim, REAL density, REAL viscosity) : WeakForm() {
 };
 
 //Stabilization parameters computation
+int Stokes::PolynomialOrder(const IntPointData &data, int dim){
+    if (!data.fElement) return 1;
+    const int nphi = data.fPhi.size();
+    const ElementType type = data.fElement->Type();
+    const bool simplex = type == ETriangle || type == ETetrahedron;
+    for (int k = 1; k <= 20; k++){
+        int n = 1;
+        if (simplex){
+            for (int i = 1; i <= dim; i++) n = n * (k + i) / i;   // binomial (k+dim, dim)
+        } else {
+            for (int i = 0; i < dim; i++) n *= k + 1;
+        }
+        if (n == nphi) return k;
+        if (n > nphi) break;
+    }
+    return 1;
+}
+
+void Stokes::VertexFunctionGradients(const IntPointData &data, int dim, MatrixDouble &dphi){
+    thread_local VecDouble xi, phi;
+    thread_local MatrixDouble dphiRef;
+    const ElementType type = data.fElement ? data.fElement->Type() : EPoint;
+    int nc = 0;
+    switch (type){
+        case ETriangle:      nc = 3; break;
+        case EQuadrilateral: nc = 4; break;
+        case ETetrahedron:   nc = 4; break;
+        case EHexahedron:    nc = 8; break;
+        default: break;
+    }
+    if (nc == 0 || data.fAdimCoord.size() < dim){
+        dphi = data.fDPhiX0.topRows(dim);
+        return;
+    }
+    xi = data.fAdimCoord;
+    phi.resize(nc);
+    dphiRef.resize(dim, nc);
+    VecInt orders;
+    switch (type){
+        case ETriangle:      ShapeTriangleLin::Shape(xi, phi, dphiRef, orders); break;
+        case EQuadrilateral: ShapeQuadrilateralLin::Shape(xi, phi, dphiRef, orders); break;
+        case ETetrahedron:   ShapeTetrahedronLin::Shape(xi, phi, dphiRef, orders); break;
+        default:             ShapeHexahedron::Shape(xi, phi, dphiRef, orders); break;
+    }
+    // dN/dx_b = sum_a dN/dxi_a dxi_a/dx_b, dxi_a/dx_b = A0Inv(a,b)
+    dphi.noalias() = data.fA0Inv.topLeftCorner(dim,dim).transpose() * dphiRef;
+}
+
 Stokes::StabilizationParameters Stokes::ComputeStabilization(const IntPointData &data, const PointState &state, REAL timeScale) const {
     const int DIM = fDimension;
-    const auto dphi_dx = data.fDPhiX0.topRows(DIM);
+    // linear functions of the vertices (element lengths) and polynomial order
+    thread_local MatrixDouble dphi_dx;
+    VertexFunctionGradients(data, DIM, dphi_dx);
+    const REAL order = PolynomialOrder(data, DIM);
     const REAL tiny = 1.e-10;
 
     const REAL uNorm = state.adv.norm();
@@ -24,7 +80,7 @@ Stokes::StabilizationParameters Stokes::ComputeStabilization(const IntPointData 
         const SmallVecR s = state.adv / uNorm;
         const REAL sumS = (s.transpose() * dphi_dx).cwiseAbs().sum();
         if (sumS > tiny){
-            const REAL tau1 = (2. / sumS) / (2. * uNorm);
+            const REAL tau1 = (2. / sumS / order) / (2. * uNorm);
             invTau2 += 1. / (tau1 * tau1);
         }
     }
@@ -35,7 +91,7 @@ Stokes::StabilizationParameters Stokes::ComputeStabilization(const IntPointData 
     // side for quadrilaterals, hexahedra and right triangles of any orientation; the length along a
     // diagonal direction gives the element diagonal or depends on the orientation of the simplex)
     const REAL sumAxes = dphi_dx.cwiseAbs().sum();
-    const REAL hRGN = sumAxes > tiny ? 2. * DIM / sumAxes : 2. / tiny;
+    const REAL hRGN = (sumAxes > tiny ? 2. * DIM / sumAxes : 2. / tiny) / order;
     const REAL tau3 = std::max(hRGN * hRGN / (12. * fViscosity / fDensity), tiny);
     invTau2 += 1. / (tau3 * tau3);
 
@@ -61,6 +117,16 @@ void Stokes::RequireSolution(IntPointData &data) const {
     }
 }
 
+SmallVecR Stokes::DivSymmetricGradient(const MatrixDouble &D2U, int dim){
+    SmallVecR v(dim);
+    for (int k = 0; k < dim; k++){
+        REAL s = 0.;
+        for (int l = 0; l < dim; l++) s += D2U(k, l*dim+l) + D2U(l, l*dim+k);
+        v[k] = s;
+    }
+    return v;
+}
+
 void Stokes::ComputePointState(IntPointData &data, PointState &state) const {
     const int DIM = fDimension;
     state.adv.setZero(DIM);
@@ -78,6 +144,8 @@ void Stokes::ComputePointState(IntPointData &data, PointState &state) const {
     state.alphaF = 1.;
     state.massCoef = 0.;
     state.convection = false;
+    state.secondDerivatives = data.fNeedsD2Phi;
+    if (state.secondDerivatives) state.divSym = DivSymmetricGradient(data.fD2SolDx, DIM);
 }
 
 namespace {
@@ -86,7 +154,7 @@ namespace {
 template<int DIM>
 void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu, REAL rho, REAL tS, REAL tP, REAL tL,
                          REAL aF, REAL massCoef, bool conv, const SmallVecR &adv, const SmallMatR &gradU,
-                         const SmallVecR &r, REAL WJ, MatrixDouble &Stiffness){
+                         const SmallVecR &r, const MatrixDouble *d2phi, REAL WJ, MatrixDouble &Stiffness){
     constexpr int ndof = DIM+1;
     const int nphi = phi.size();
     const Eigen::Index ld = Stiffness.outerStride();
@@ -119,6 +187,9 @@ void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu
     const REAL cSUPGw = aF * tS * WJ;         // derivative of the SUPG weight
     const REAL cMass = massCoef * rho * WJ;   // mass
     const REAL cPSPG = tP / rho * WJ;         // PSPG pressure
+    // derivative of the viscous term of r, -mu aF (delta_kl lap phi_j + d2phi_j/dx_l dx_k), in the
+    // SUPG (momentum) and PSPG (continuity) terms
+    const REAL cVr = -mu * aF * WJ;
     REAL Dkl[DIM][DIM], rk[DIM];
     for (int k = 0; k < DIM; k++){
         rk[k] = cSUPGw * r[k];
@@ -130,6 +201,11 @@ void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu
         REAL dj[DIM];
         for (int m = 0; m < DIM; m++) dj[m] = dphi(m,j);
         REAL *colBase = S + (Eigen::Index)(ndof*j)*ld;
+        REAL Hj[DIM][DIM], lapj = 0.;
+        if (d2phi){
+            for (int b = 0; b < DIM; b++) for (int c = 0; c < DIM; c++) Hj[b][c] = (*d2phi)(b*DIM+c, j);
+            for (int b = 0; b < DIM; b++) lapj += Hj[b][b];
+        }
 
         for (int i = 0; i < nphi; i++){
             const REAL phi_i = phi[i], zi = z[i], wi = w[i];
@@ -150,12 +226,18 @@ void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu
                     REAL v = cVisc * di[l] * dj[k] + cLSIC * di[k] * dj[l];
                     // du.grad c (Galerkin + SUPG) and derivative of the SUPG weight
                     if (conv) v += Dkl[k][l] * zi * phj + rk[k] * di[l] * phj;
+                    if (conv && d2phi) v += cVr * tS * wi * ((k == l ? lapj : 0.) + Hj[l][k]);
                     if (k == l) v += diag;
                     col[k] += v;
                 }
                 // continuity (q, div u) and PSPG tau/rho (grad q, r)
                 REAL q = aF * WJ * phi_i * dj[l] + massCoef * tP * WJ * di[l] * phj;
                 if (conv) q += aF * tP * WJ * (di[l] * wj + dG(l,i) * phj);
+                if (d2phi){
+                    REAL h = di[l] * lapj;
+                    for (int k = 0; k < DIM; k++) h += di[k] * Hj[k][l];
+                    q += cVr * tP / rho * h;
+                }
                 col[DIM] += q;
             }
             // pressure gradient (Galerkin -(p, div v) + SUPG) and PSPG pressure
@@ -169,7 +251,8 @@ void EqualOrderStiffness(const VecDouble &phi, const MatrixDouble &dphi, REAL mu
 template<int DIM>
 void EqualOrderResidual(const VecDouble &phi, const MatrixDouble &dphi, REAL mu, REAL rho, REAL tS, REAL tP, REAL tL,
                         bool conv, const SmallVecR &adv, const SmallMatR &gradU, const SmallVecR &gradP,
-                        const SmallVecR &acc, const SmallVecR &force, REAL p, REAL WJ, VecDouble &Rhs){
+                        const SmallVecR &acc, const SmallVecR &force, REAL p, const SmallVecR *divSym,
+                        REAL WJ, VecDouble &Rhs){
     constexpr int ndof = DIM+1;
     const int nphi = phi.size();
 
@@ -182,6 +265,7 @@ void EqualOrderResidual(const VecDouble &phi, const MatrixDouble &dphi, REAL mu,
         for (int l = 0; l < DIM; l++) cu += gradU(k,l) * adv[l];
         m[k] = (rho * (acc[k] + cu) - force[k]) * WJ;
         r[k] = m[k] + gradP[k] * WJ;
+        if (divSym) r[k] -= mu * (*divSym)[k] * WJ;
         for (int l = 0; l < DIM; l++) sigma[k][l] = mu * (gradU(k,l) + gradU(l,k)) * WJ;
         sigma[k][k] += (rho * tL * divU - p) * WJ;
     }
@@ -213,25 +297,32 @@ void EqualOrderResidual(const VecDouble &phi, const MatrixDouble &dphi, REAL mu,
 
 void Stokes::AddStiffness(const IntPointData &data, const PointState &st, const StabilizationParameters &tau,
                           REAL WJ, MatrixDouble &Stiffness) const {
-    // strong momentum residual (derivative of the SUPG weight)
-    const SmallVecR r = fDensity * (st.acc + st.gradU * st.adv) + st.gradP - st.force;
+    // strong momentum residual (derivative of the SUPG weight), with the viscous term when the
+    // second derivatives are available
+    SmallVecR r = fDensity * (st.acc + st.gradU * st.adv) + st.gradP - st.force;
+    const MatrixDouble *d2phi = nullptr;
+    if (st.secondDerivatives){
+        r -= fViscosity * st.divSym;
+        d2phi = &data.fD2PhiX0;
+    }
     if (fDimension == 2){
         EqualOrderStiffness<2>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
-                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, WJ, Stiffness);
+                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, d2phi, WJ, Stiffness);
     } else {
         EqualOrderStiffness<3>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
-                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, WJ, Stiffness);
+                               st.alphaF, st.massCoef, st.convection, st.adv, st.gradU, r, d2phi, WJ, Stiffness);
     }
 }
 
 void Stokes::AddResidual(const IntPointData &data, const PointState &st, const StabilizationParameters &tau,
                          REAL WJ, VecDouble &Rhs) const {
+    const SmallVecR *divSym = st.secondDerivatives ? &st.divSym : nullptr;
     if (fDimension == 2){
         EqualOrderResidual<2>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
-                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, WJ, Rhs);
+                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, divSym, WJ, Rhs);
     } else {
         EqualOrderResidual<3>(data.fPhi, data.fDPhiX0, fViscosity, fDensity, tau.tSUPG, tau.tPSPG, tau.tLSIC,
-                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, WJ, Rhs);
+                              st.convection, st.adv, st.gradU, st.gradP, st.acc, st.force, st.p, divSym, WJ, Rhs);
     }
 }
 

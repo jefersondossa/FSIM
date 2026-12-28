@@ -37,7 +37,8 @@ protected:
     /// @brief Stabilization parameters at the integration point (none for the Stokes problem)
     virtual Stabilization GetStabilization(const std::vector<IntPointData *> &data) const;
 
-    /// @brief Strong momentum residual rho (u.grad) u + grad p - f, without the viscous term
+    /// @brief Strong momentum residual rho (u.grad) u + grad p - f - mu div(grad u + grad u^T) (the
+    /// viscous term only when the second derivatives are available, see NeedsSecondDerivatives)
     SmallVecR StrongMomentumResidual(const std::vector<IntPointData *> &data, const SmallVecR &force) const;
 
 public:

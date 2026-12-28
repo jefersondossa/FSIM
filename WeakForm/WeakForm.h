@@ -188,6 +188,14 @@ public:
         fNState = nst;
     }
 
+    /// @brief Whether the weak form uses the second spatial derivatives of the shape functions and of
+    /// the solution (IntPointData::fD2PhiX0, fD2SolDx) in the element of the integration point data
+    /// (shape functions already evaluated). They are computed by finite differences and are
+    /// expensive, so the default is no
+    virtual bool NeedsSecondDerivatives(const IntPointData &data) const {
+        return false;
+    }
+
     bool GetHasMemory() const {
         return fHasMemory;
     }

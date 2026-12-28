@@ -96,6 +96,10 @@ void ElementT<compshape>::ComputeSpatialDerivatives() {
     //Shape functions spatial first derivatives
     fIntegData.fDPhiX0.noalias() = fIntegData.fA0Inv.transpose() * fIntegData.fDPhi;
 
+    //Second derivatives, when the weak form (or the mixed element) asks for them
+    if (fWeakForm && fWeakForm->NeedsSecondDerivatives(fIntegData)) fIntegData.fNeedsD2Phi = true;
+    if (fIntegData.fNeedsD2Phi) ComputeHighOrderSpatialDerivatives();
+
     return;
 };
 
@@ -120,87 +124,62 @@ void ElementT<compshape>::ComputeCurrentSpatialDerivatives() {
 //------------------------------------------------------------------------------
 template<class compshape>
 void ElementT<compshape>::ComputeHighOrderSpatialDerivatives() {
-    
-    // int DIM = compshape::Dimension;
-        
-    // int nshape = compshape::NShapeFunctions(this->fMesh->GetDefaultOrder());
+    // Second spatial derivatives of the shape functions by central differences, in the parametric
+    // space, of the spatial gradient G = A0Inv^T dphi/dxi (the variation of the jacobian is
+    // included, so any geometry is handled):
+    //     d2phi/dx_b dx_c = sum_a dG_c/dxi_a dxi_a/dx_b,   dxi_a/dx_b = A0Inv(a,b).
+    // The gradient is linear in xi for quadratic functions on affine elements, and the central
+    // difference is then exact up to round-off.
+    const int DIM = compshape::Dimension;
+    const int R = fIntegData.fDPhiX0.rows();
+    const int nphi = fIntegData.fDPhiX0.cols();
+    if (R != DIM){
+        std::cout << "ElementT::ComputeHighOrderSpatialDerivatives: only for elements of the space dimension\n";
+        PanicButton();
+    }
+    const REAL delta = 1.e-4;
 
-    // dDphi_dx.setZero();
-    // std::vector<MatrixDouble> ddphi(nshape,MatrixDouble(DIM,DIM));
-    // for (int i = 0; i < nshape; i++)
-    // {
-    //     ddphi[i].setZero();
-    // }
-    
-    // compshape::ShapeHessian(xsi,ddphi);
-    
-    // //These derivatives are computed with basis in this reference:
-    // //https://scicomp.stackexchange.com/questions/25196/implementing-higher-order-derivatives-for-finite-element
-    // MatrixDouble matAux,invSecDeriv;
-    // VecDouble HODerivatives, vecAux;
-    // // if (!isSecondDerivativeInverted){
-    //     if (DIM == 2){
-    //         matAux.resize(3,3); HODerivatives.resize(3); vecAux.resize(3); invSecDeriv.resize(3,3);
-    //         matAux.setZero(); HODerivatives.setZero(); vecAux.setZero(); invSecDeriv.setZero();
+    VecInt orders(compshape::NSides);
+    if (fConnect.size() != compshape::NSides) {
+        orders.setZero();
+    } else {
+        for (int i = compshape::NSides; i--; ) orders[i] = fConnect[i] -> GetOrder();
+    }
 
-    //         matAux(0,0) = ainv_(0,0) * ainv_(0,0);
-    //         matAux(0,1) = ainv_(0,1) * ainv_(0,1);//Pode estar errado, e ser(1,0)ou seja a transposta
-    //         matAux(0,2) = 2. * ainv_(0,0) * ainv_(0,1);
-            
-    //         matAux(1,0) = ainv_(1,0) * ainv_(1,0);
-    //         matAux(1,1) = ainv_(1,1) * ainv_(1,1);
-    //         matAux(1,2) = 2. * ainv_(1,0) * ainv_(1,1);
-            
-    //         matAux(2,0) = ainv_(0,0) * ainv_(1,0);
-    //         matAux(2,1) = ainv_(0,1) * ainv_(1,1);
-    //         matAux(2,2) = ainv_(0,0) * ainv_(1,1) + ainv_(1,0) * ainv_(0,1);
+    // geometric data at the perturbed points (the element data is left untouched)
+    thread_local IntPointData geo;
+    thread_local VecDouble phiT;
+    thread_local MatrixDouble dphiT, Gp, Gm;
+    geo.fA0 = fIntegData.fA0;
+    geo.fA0Inv = fIntegData.fA0Inv;
+    geo.fAxes0 = fIntegData.fAxes0;
+    geo.fX = fIntegData.fX;
+    phiT.resize(nphi);
+    dphiT.resize(DIM,nphi);
 
-    //         invSecDeriv = matAux.inverse();
-
-    //     } else if (DIM == 3){
-    //         matAux.resize(6,6); HODerivatives.resize(6); vecAux.resize(6);invSecDeriv.resize(6,6);
-    //         matAux.setZero(); HODerivatives.setZero(); vecAux.setZero(); invSecDeriv.setZero();
-    //     } else {
-    //         PanicButton();
-    //     }
-    // // }
-    
-    // //Shape functions spatial second derivatives
-    // REAL ddx_dxsi, ddx_deta, ddx_dxsideta, ddy_dxsi, ddy_deta, ddy_dxsideta;
-    // VecDouble xna_(DIM);
-
-    // for (int i = nshape; i--; ){
-    //     xna_.setZero();
-    //     for (int j = DIM; j--; ){
-    //         // Approximate the integration space
-    //         xna_[j] = fMesh->Reference()->NodeVec()[fGeoNodes[i]] -> getCoordinateValue(j);
-    //     }
-    //     ddx_dxsi += xna_[0] * ddphi[i](0,0);
-    //     ddx_deta += xna_[0] * ddphi[i](1,1);
-    //     ddx_dxsideta += xna_[0] * ddphi[i](0,1);
-    //     ddy_dxsi += xna_[1] * ddphi[i](0,0);
-    //     ddy_deta += xna_[1] * ddphi[i](1,1);
-    //     ddy_dxsideta += xna_[1] * ddphi[i](0,1);
-    // };
-
-    // if (DIM == 2){
-    //     VecDouble vecAux2(3);
-    //     for (int i = nshape; i--; ){
-    //         vecAux[0] = ddphi[i](0,0) - dphi_dx(i,0)*ddx_dxsi - dphi_dx(i,1)*ddy_dxsi;
-    //         vecAux[1] = ddphi[i](1,1) - dphi_dx(i,0)*ddx_deta - dphi_dx(i,1)*ddy_deta;
-    //         vecAux[2] = ddphi[i](0,1) - dphi_dx(i,0)*ddx_dxsideta - dphi_dx(i,1)*ddy_dxsideta;
-
-    //         vecAux2 = invSecDeriv * vecAux;
-
-    //         dDphi_dx(i,0) = vecAux2[0];
-    //         dDphi_dx(i,1) = vecAux2[1];
-    //         dDphi_dx(i,2) = vecAux2[2];
-    //     }
-        
-        
-    // }
-
-    return;
+    fIntegData.fD2PhiX0.setZero(R*R,nphi);
+    for (int a = 0; a < DIM; a++){
+        for (int side = 0; side < 2; side++){
+            geo.fAdimCoord = fIntegData.fAdimCoord;
+            geo.fAdimCoord[a] += side ? -delta : delta;
+            fReference->ComputeJacobian(geo);
+            ComputeShapeFunctions<compshape>(fReference,geo.fAdimCoord,phiT,dphiT,orders);
+            (side ? Gm : Gp).noalias() = geo.fA0Inv.transpose() * dphiT;
+        }
+        // dG/dxi_a contributes to every d/dx_b with the weight dxi_a/dx_b
+        for (int b = 0; b < R; b++){
+            const REAL w = fIntegData.fA0Inv(a,b) / (2. * delta);
+            if (w == 0.) continue;
+            for (int c = 0; c < R; c++) fIntegData.fD2PhiX0.row(b*R+c) += w * (Gp.row(c) - Gm.row(c));
+        }
+    }
+    // symmetrize (removes the round-off asymmetry)
+    for (int b = 0; b < R; b++){
+        for (int c = b+1; c < R; c++){
+            fIntegData.fD2PhiX0.row(b*R+c) = 0.5 * (fIntegData.fD2PhiX0.row(b*R+c) + fIntegData.fD2PhiX0.row(c*R+b));
+            fIntegData.fD2PhiX0.row(c*R+b) = fIntegData.fD2PhiX0.row(b*R+c);
+        }
+    }
 };
 
 
@@ -565,6 +544,10 @@ void ElementT<compshape>::interpolateSolDerivatives() {
 
         const int DIM = compshape::Dimension;
         fIntegData.fDSolDx.topLeftCorner(nstate,DIM).noalias() = U * fIntegData.fDPhiX0.transpose();
+        if (fIntegData.fNeedsD2Phi){
+            fIntegData.fD2SolDx.noalias() = U * fIntegData.fD2PhiX0.transpose();
+            if (flag) fIntegData.fD2SolDxPrev.noalias() = Uprev * fIntegData.fD2PhiX0.transpose();
+        }
         if (flag) fIntegData.fDSolDxPrev.topLeftCorner(nstate,DIM).noalias() = Uprev * fIntegData.fDPhiX0.transpose();
         if (fIntegData.fNeedsDSolDAdim) fIntegData.fDSolDAdim.topLeftCorner(nstate,DIM).noalias() = U * fIntegData.fDPhi.transpose();
 #ifdef DEBUG_BUILD

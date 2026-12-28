@@ -111,12 +111,14 @@ inline MixedCompMesh *CreateTaylorHoodMesh(GeoMesh *gmesh, const StokesProblem &
     return cmesh;
 }
 
-/// Equal order linear isoparametric mesh with state variables (velocity, pressure) and the
+/// Equal order mesh (default linear) with state variables (velocity, pressure) and the
 /// stabilized weak form mat
-inline CompMesh *CreateEqualOrderMesh(GeoMesh *gmesh, const StokesProblem &pb, WeakForm *mat, const TractionFunction &traction){
-    CompMesh *cmesh = new CompMesh(gmesh, ApproxType::EIsoparametric);
+inline CompMesh *CreateEqualOrderMesh(GeoMesh *gmesh, const StokesProblem &pb, WeakForm *mat, const TractionFunction &traction,
+                                      int order = 1){
+    // linear: isoparametric; higher orders: hierarchical shape functions on the linear mesh
+    CompMesh *cmesh = new CompMesh(gmesh, order == 1 ? ApproxType::EIsoparametric : ApproxType::EHierarquic);
     cmesh->Dimension() = pb.dim;
-    cmesh->SetDefaultOrder(1);
+    cmesh->SetDefaultOrder(order);
     cmesh->InsertMaterial(mat);
 
     // the directional condition constrains only the velocity components flagged in val2

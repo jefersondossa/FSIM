@@ -48,6 +48,8 @@ public:
     MatrixDouble fDPhi = {};
     /// @brief Shape function derivatives related to the initial mesh
     MatrixDouble fDPhiX0 = {};
+    /// @brief Shape functions second spatial derivatives (dim*dim x nphi): fD2PhiX0(b*dim+c, a) = d2phi_a/dx_b dx_c
+    MatrixDouble fD2PhiX0 = {};
     /// @brief Shape function derivatives related to the current mesh
     MatrixDouble fDPhiX1 = {};
 
@@ -64,6 +66,9 @@ public:
     VecDouble fSolNodes = {};
     /// @brief Solution gradient
     MatrixDouble fDSolDx = {};
+    /// @brief Solution second derivatives (nstate x dim*dim): fD2SolDx(k, b*dim+c) = d2u_k/dx_b dx_c
+    /// (only when fNeedsD2Phi)
+    MatrixDouble fD2SolDx = {};
     /// @brief Solution gradient in the parametric space
     MatrixDouble fDSolDAdim = {};
     /// @brief Solution first time derivative
@@ -74,12 +79,17 @@ public:
     VecDouble fSolPrev = {};
     /// @brief Solution gradient
     MatrixDouble fDSolDxPrev = {};
+    /// @brief Previous time/load step solution second derivatives (as fD2SolDx; only when
+    /// fNeedsD2Phi and the previous solution is interpolated)
+    MatrixDouble fD2SolDxPrev = {};
 
     /// @brief Flags implemented to compute or not the solution and its derivatives
     bool fNeedsSol = false;
     bool fNeedsDSol = false;
     bool fNeedsTimeDerivatives = false;
     bool fNeedsDSolDAdim = false;
+    /// @brief Second spatial derivatives of the shape functions (fD2PhiX0) and of the solution (fD2SolDx)
+    bool fNeedsD2Phi = false;
 
     VecDouble fYieldFunction = {};
     VecDouble fEffectivePlasticStrain = {};

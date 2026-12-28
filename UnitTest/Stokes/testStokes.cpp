@@ -25,6 +25,10 @@ using namespace StokesTest;
 //     Optimal rates would be 2 (u, L2), 1 (u, H1) and 1 to 1.5 (p, L2), but they depend on
 //     the definition of the stabilization parameter, so the rates are only printed and the
 //     test checks that the errors decrease.
+//   - Stokes with equal order elements of order k = 2, 3 (hierarchical shape functions on linear
+//     meshes). The strong residual of PSPG includes the viscous term (second derivatives of the
+//     shape functions), so the formulation is consistent and the rates are optimal:
+//     k+1 (u, L2), k (u, H1) and k (p, L2, checked as a lower bound).
 
 const REAL kViscosity = 1.;
 const REAL kDensity = 1.;
@@ -77,10 +81,10 @@ VecDouble SolveTaylorHood(GeoMesh *gmesh, const StokesProblem &pb){
 //------------------------------------------------------------------------------------------
 
 /// Errors {L2 velocity, H1 seminorm velocity, L2 pressure, L2 div(velocity)}
-VecDouble SolveStabilized(GeoMesh *gmesh, const StokesProblem &pb){
+VecDouble SolveStabilized(GeoMesh *gmesh, const StokesProblem &pb, int order){
     Stokes *mat = new Stokes(pb.domainId, pb.dim, kDensity, kViscosity);
     SetExactSolution(mat, pb.dim);
-    CompMesh *cmesh = CreateEqualOrderMesh(gmesh, pb, mat, Traction(pb.dim));
+    CompMesh *cmesh = CreateEqualOrderMesh(gmesh, pb, mat, Traction(pb.dim), order);
 
     // the PSPG matrix is not symmetric
     LinearAnalysis an(cmesh, SolverType::ELU);
@@ -101,14 +105,16 @@ VecDouble SolveStabilized(GeoMesh *gmesh, const StokesProblem &pb){
 //------------------------------------------------------------------------------------------
 
 /// Runs the refinement sequence and returns the errors of velocity (L2, H1) and pressure (L2)
+/// (stabilized: equal order elements of the given order)
 void RunSequence(const StokesProblem &pb, bool tensor, bool stabilized, const std::vector<int> &ndivs,
                  std::vector<double> &h, std::vector<double> &errU, std::vector<double> &errH1,
-                 std::vector<double> &errP){
+                 std::vector<double> &errP, int order = 1){
     for (int ndiv : ndivs){
-        // Taylor-Hood: hierarchical spaces on linear meshes; PSPG: linear isoparametric elements
+        // Taylor-Hood and high order PSPG: hierarchical spaces on linear meshes; linear PSPG:
+        // linear isoparametric elements
         GeoMesh *gmesh = ReadMesh(pb, tensor, ndiv);
 
-        VecDouble errors = stabilized ? SolveStabilized(gmesh, pb) : SolveTaylorHood(gmesh, pb);
+        VecDouble errors = stabilized ? SolveStabilized(gmesh, pb, order) : SolveTaylorHood(gmesh, pb);
         h.push_back(1./ndiv);
         errU.push_back(errors[0]);
         errH1.push_back(errors[1]);
@@ -149,6 +155,19 @@ void CheckStabilized(const StokesProblem &pb, bool tensor, const std::vector<int
     }
 }
 
+/// PSPG stabilized with equal order elements of order k >= 2: checks the optimal rates of u
+/// (L2 k+1, H1 k) and p (L2 >= k), obtained with the viscous term in the strong residual
+void CheckStabilizedHighOrder(const StokesProblem &pb, bool tensor, int order, const std::vector<int> &ndivs){
+    std::vector<double> h, errU, errH1, errP;
+    RunSequence(pb, tensor, true, ndivs, h, errU, errH1, errP, order);
+
+    const std::string label = "Stokes " + std::to_string(pb.dim) + "D stabilized (PSPG) - " + ElementName(pb.dim, tensor, order, order);
+    PoissonConvergence::CheckRates(label + " (velocity)", order, h, errU, errH1);
+    PrintPressure(h, errP);
+    INFO(label << " (pressure)");
+    CHECK(PoissonConvergence::Rates(h, errP).back() >= order - 0.25);
+}
+
 TEST_CASE("Stokes_2D_Stable_TaylorHood","[Stokes][stable][2D]")
 {
     SECTION("Triangles P2/P1"){
@@ -186,5 +205,27 @@ TEST_CASE("Stokes_3D_Stabilized_PSPG","[Stokes][stabilized][3D]")
     }
     SECTION("Hexahedra Q1/Q1"){
         CheckStabilized(kProblem3D, true, {4, 8, 16});
+    }
+}
+
+TEST_CASE("Stokes_2D_Stabilized_PSPG_HighOrder","[Stokes][stabilized][highorder][2D]")
+{
+    for (int order : {2, 3}){
+        SECTION("Triangles P" + std::to_string(order)){
+            CheckStabilizedHighOrder(kProblem2D, false, order, {8, 16, 32});
+        }
+        SECTION("Quadrilaterals Q" + std::to_string(order)){
+            CheckStabilizedHighOrder(kProblem2D, true, order, {8, 16, 32});
+        }
+    }
+}
+
+TEST_CASE("Stokes_3D_Stabilized_PSPG_HighOrder","[Stokes][stabilized][highorder][3D]")
+{
+    SECTION("Tetrahedra P2/P2"){
+        CheckStabilizedHighOrder(kProblem3D, false, 2, {2, 4, 8});
+    }
+    SECTION("Hexahedra Q2/Q2"){
+        CheckStabilizedHighOrder(kProblem3D, true, 2, {2, 4, 8});
     }
 }

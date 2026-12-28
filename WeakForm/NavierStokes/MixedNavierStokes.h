@@ -17,9 +17,10 @@
 /// conservation; both are disabled by default (EnableSUPG, EnableLSIC).
 ///
 /// Remarks on the stabilization:
-///   - The viscous term -div(mu (grad u + grad u^T)) is not included in r, because the second
-///     derivatives of the shape functions are not available: SUPG is then not fully consistent
-///     for velocities of order >= 2 (the perturbation decreases with tau, see the test).
+///   - The strong residual includes the viscous term -mu div(grad u + grad u^T), computed with the
+///     second derivatives of the shape functions (by finite differences in the element, see
+///     ElementT::ComputeHighOrderSpatialDerivatives). Without it (UseViscousResidual(false)) SUPG
+///     is not consistent for velocities of order >= 2 and the velocity L2 rate drops from 3 to 2.
 ///   - tau_SUPG = (1/tau1^2 + 1/tau2^2 + 1/tau3^2)^(-1/2), tau1 = h_U/(2|u|), tau3 = h_R^2/(12 nu),
 ///     tau2 a time scale (StabilizationTimeScale, not used by default) and tau_LSIC = tau_SUPG |u|^2,
 ///     with the element lengths h_U = 2 (sum_a |s.grad N_a|)^-1 (s = u/|u|) and
@@ -38,6 +39,8 @@ protected:
     int fVelocityOrder = 2;
     // time scale tau2 of the stabilization parameter (<= 0: not used)
     REAL fStabilizationTimeScale = 0.;
+    // include the viscous term in the strong residual of SUPG (second derivatives)
+    bool fViscousResidual = true;
 
     /// @brief SUPG and LSIC stabilization parameters at the integration point
     Stabilization GetStabilization(const std::vector<IntPointData *> &data) const override;
@@ -62,6 +65,16 @@ public:
     /// @brief Enables (or disables) the LSIC (grad-div) stabilization
     void EnableLSIC(bool enable = true){
         fLSIC = enable;
+    }
+
+    /// @brief Includes (default) or not the viscous term in the strong residual of SUPG
+    void UseViscousResidual(bool use = true){
+        fViscousResidual = use;
+    }
+
+    /// @brief The second derivatives are needed by SUPG with the viscous residual
+    bool NeedsSecondDerivatives(const IntPointData &) const override {
+        return fSUPG && fViscousResidual;
     }
 
     /// @brief Polynomial order of the velocity space used in the stabilization parameters (default 2)

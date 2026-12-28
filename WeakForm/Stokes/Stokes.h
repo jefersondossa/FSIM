@@ -43,14 +43,35 @@ protected:
         REAL alphaF = 1.;     // derivative of the velocity at the evaluation instant w.r.t. the unknown velocity
         REAL massCoef = 0.;   // derivative of the acceleration w.r.t. the unknown velocity
         bool convection = false; // the advective velocity is the velocity itself (Navier-Stokes)
+        SmallVecR divSym;     // div(grad u + grad u^T), when the second derivatives are available
+        bool secondDerivatives = false; // divSym is filled (the viscous term enters the strong residual)
     };
+
+    /// @brief div(grad u + grad u^T)_k = sum_l d2u_k/dx_l dx_l + d2u_l/dx_l dx_k, from the second
+    /// derivatives D2U(k, b*dim+c) = d2u_k/dx_b dx_c (IntPointData::fD2SolDx)
+    static SmallVecR DivSymmetricGradient(const MatrixDouble &D2U, int dim);
+
+    // viscous term -mu div(grad u + grad u^T) in the strong residual of SUPG/PSPG:
+    // -1 automatic (elements of order >= 2), 0 never, 1 always
+    int fViscousResidual = -1;
+
+    /// @brief Polynomial order k of the element of the integration point data, from its type and
+    /// number of shape functions (simplex: (k+dim)!/(k! dim!), tensor product: (k+1)^dim); 1 when
+    /// the element is unknown
+    static int PolynomialOrder(const IntPointData &data, int dim);
+
+    /// @brief Spatial gradients (dim x ncorners) of the linear functions of the vertices of the
+    /// element at the integration point (from the reference element and the jacobian, so that they
+    /// do not depend on the basis); the shape functions of the data when the element is unknown
+    static void VertexFunctionGradients(const IntPointData &data, int dim, MatrixDouble &dphi);
 
     /// @brief Computes the PSPG, SUPG and LSIC stabilization parameters:
     /// tau = (1/tau1^2 + 1/tau2^2 + 1/tau3^2)^(-1/2), with
-    ///   tau1 = h_UGN/(2|c|), h_UGN = 2 (sum_a |s.grad N_a|)^-1, s = c/|c| (Tezduyar),
+    ///   tau1 = h_UGN/(2|c|), h_UGN = 2 (sum_a |s.grad N_a|)^-1 / k, s = c/|c| (Tezduyar),
     ///   tau2 = time scale,
-    ///   tau3 = h^2/(12 nu), h = 2 dim (sum_k sum_a |dN_a/dx_k|)^-1 (diffusive limit of Brooks and Hughes);
-    /// tau_PSPG = tau_SUPG and tau_LSIC = tau_SUPG |c|^2
+    ///   tau3 = h^2/(12 nu), h = 2 dim (sum_k sum_a |dN_a/dx_k|)^-1 / k (diffusive limit of Brooks and Hughes);
+    /// N_a are the linear functions of the vertices and k the polynomial order of the element (the
+    /// length of the elements of order k is h/k); tau_PSPG = tau_SUPG and tau_LSIC = tau_SUPG |c|^2
     StabilizationParameters ComputeStabilization(const IntPointData &data, const PointState &state, REAL timeScale) const;
 
     /// @brief Stabilization parameters of the weak form (the Stokes problem has no advective velocity)
@@ -110,6 +131,22 @@ public:
     /// @param var solution variable's index
     /// @param Sol solution vector
     void Solution(IntPointData &data, int var, VecDouble &Sol) override;
+
+    /// @brief Includes or not the viscous term -mu div(grad u + grad u^T) in the strong residual of
+    /// SUPG/PSPG. It uses the second derivatives of the shape functions (computed by finite
+    /// differences in the element), and makes the stabilization consistent for elements of order
+    /// >= 2. By default it is included in the elements of order >= 2 only: it vanishes for the
+    /// linear simplices and, for the bilinear (trilinear) elements, the incomplete second
+    /// derivatives degrade the pressure
+    void UseViscousResidual(bool use = true){
+        fViscousResidual = use ? 1 : 0;
+    }
+
+    /// @brief The second derivatives are needed by the viscous term of the strong residual
+    bool NeedsSecondDerivatives(const IntPointData &data) const override {
+        if (fViscousResidual >= 0) return fViscousResidual == 1;
+        return PolynomialOrder(data, fDimension) >= 2;
+    }
 
     /// @brief Time scale tau2 of the stabilization parameter of the steady problems (default 0.1; <= 0 removes it)
     REAL &StabilizationTimeScale(){

@@ -56,6 +56,17 @@ void TransientNavierStokes::ComputePointState(IntPointData &data, PointState &st
     state.alphaF = fAlphaF;
     state.massCoef = fAlphaM / (fGamma * fTimeStep);
     state.convection = true;
+
+    // viscous term of the strong residual at t_{n+alpha_f}
+    state.secondDerivatives = data.fNeedsD2Phi;
+    if (state.secondDerivatives){
+        if (data.fD2SolDxPrev.rows() < DIM){
+            std::cout << "TransientNavierStokes: the second derivatives of the previous solution are not available\n";
+            PanicButton();
+        }
+        state.divSym = fAlphaF * DivSymmetricGradient(data.fD2SolDx, DIM)
+                     + (1. - fAlphaF) * DivSymmetricGradient(data.fD2SolDxPrev, DIM);
+    }
 }
 
 int TransientNavierStokes::VariableIndex(const std::string &name) const{

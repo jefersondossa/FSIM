@@ -5,11 +5,12 @@ namespace {
 // Mixed (Navier-)Stokes kernels, unrolled for the dimension. Local dofs: velocity (i,k) = DIM*i + k,
 // then the pressure dofs. rho = 0 gives the Stokes problem. Optional stabilization (only with the
 // convective term): SUPG tS ((u.grad) v, r), r = rho (u.grad) u + grad p - f the strong momentum
-// residual without the viscous term, and LSIC rho tL (div v, div u).
+// residual (with the viscous term -mu div(grad u + grad u^T) when the second derivatives of the
+// shape functions d2phiU are given, i.e. d2phiU != nullptr), and LSIC rho tL (div v, div u).
 template<int DIM>
 void MixedStiffness(const VecDouble &phiU, const MatrixDouble &dphiU, const VecDouble &phiP, const MatrixDouble &dphiP,
                     REAL mu, REAL rho, REAL tS, REAL tL, const VecDouble &u, const MatrixDouble &gradU,
-                    const SmallVecR &r, REAL WJ, MatrixDouble &Stiffness){
+                    const SmallVecR &r, const MatrixDouble *d2phiU, REAL WJ, MatrixDouble &Stiffness){
     const int nphiU = phiU.size(), nphiP = phiP.size(), ndofU = DIM*nphiU;
     const Eigen::Index ld = Stiffness.outerStride();
     REAL *S = Stiffness.data();
@@ -49,6 +50,11 @@ void MixedStiffness(const VecDouble &phiU, const MatrixDouble &dphiU, const VecD
             const REAL zi = phiU[i] + (supg ? tS * w[i] : 0.);
             const REAL diag = cVisc * g + (conv ? zi * cwj : 0.);
             const REAL pij = zi * phj;
+            // SUPG derivative of the viscous term of r: dr_k/du_jl = -mu (delta_kl lap phi_j + d2phi_j/dx_l dx_k)
+            const bool visc = supg && d2phiU;
+            REAL lapj = 0.;
+            if (visc) for (int m = 0; m < DIM; m++) lapj += (*d2phiU)(m*DIM+m, j);
+            const REAL cwv = visc ? -mu * cSUPG * w[i] : 0.;
             for (int l = 0; l < DIM; l++){
                 REAL *col = colBase + l*ld + DIM*i;
                 for (int k = 0; k < DIM; k++){
@@ -56,6 +62,7 @@ void MixedStiffness(const VecDouble &phiU, const MatrixDouble &dphiU, const VecD
                     if (conv) v += Dkl[k][l] * pij;
                     if (supg) v += rk[k] * di[l] * phj;
                     if (lsic) v += cLSIC * di[k] * dj[l];
+                    if (visc) v += cwv * ((k == l ? lapj : 0.) + (*d2phiU)(l*DIM+k, j));
                     if (k == l) v += diag;
                     col[k] += v;
                 }
@@ -140,13 +147,22 @@ MixedStokes::Stabilization MixedStokes::GetStabilization(const std::vector<IntPo
 }
 
 SmallVecR MixedStokes::StrongMomentumResidual(const std::vector<IntPointData *> &data, const SmallVecR &force) const {
-    // r = rho (u.grad) u + grad p - f (the viscous term is not included: the second derivatives of
-    // the shape functions are not available)
+    // r = rho (u.grad) u + grad p - f - mu div(grad u + grad u^T); the viscous term is included
+    // only when the second derivatives are available (NeedsSecondDerivatives)
     const int DIM = fDimension;
     const auto u = data[0]->fSol.head(DIM);
     const auto gradU = data[0]->fDSolDx.topLeftCorner(DIM,DIM);
     SmallVecR r = fConvectionDensity * (gradU * u) - force;
     r += data[1]->fDSolDx.row(0).head(DIM).transpose();
+    if (data[0]->fNeedsD2Phi){
+        // div(grad u + grad u^T)_k = sum_l d2u_k/dx_l dx_l + d2u_l/dx_l dx_k
+        const MatrixDouble &D2U = data[0]->fD2SolDx;
+        for (int k = 0; k < DIM; k++){
+            REAL v = 0.;
+            for (int l = 0; l < DIM; l++) v += D2U(k, l*DIM+l) + D2U(l, l*DIM+k);
+            r[k] -= fViscosity * v;
+        }
+    }
     return r;
 }
 
@@ -159,12 +175,13 @@ void MixedStokes::ComputeStiffness(int &index, std::vector<IntPointData *> &data
         ComputeForce(*data[0], force);
         r = StrongMomentumResidual(data, force);
     }
+    const MatrixDouble *d2phi = data[0]->fNeedsD2Phi ? &data[0]->fD2PhiX0 : nullptr;
     if (fDimension == 2){
         MixedStiffness<2>(data[0]->fPhi, data[0]->fDPhiX0, data[1]->fPhi, data[1]->fDPhiX0, fViscosity, fConvectionDensity,
-                          tau.tSUPG, tau.tLSIC, data[0]->fSol, data[0]->fDSolDx, r, WJ, Stiffness);
+                          tau.tSUPG, tau.tLSIC, data[0]->fSol, data[0]->fDSolDx, r, d2phi, WJ, Stiffness);
     } else {
         MixedStiffness<3>(data[0]->fPhi, data[0]->fDPhiX0, data[1]->fPhi, data[1]->fDPhiX0, fViscosity, fConvectionDensity,
-                          tau.tSUPG, tau.tLSIC, data[0]->fSol, data[0]->fDSolDx, r, WJ, Stiffness);
+                          tau.tSUPG, tau.tLSIC, data[0]->fSol, data[0]->fDSolDx, r, d2phi, WJ, Stiffness);
     }
 }
 

@@ -22,9 +22,12 @@ using namespace StokesTest;
 //     (P2/P1 and Q2/Q1). Expected rates: |u - u_h|_L2 ~ h^3, |u - u_h|_H1 ~ h^2 and
 //     |p - p_h|_L2 = O(h^2) (checked as a lower bound for the rate). The tangent is exact: the
 //     Newton-Raphson method converges quadratically (6 to 8 iterations).
-//   - MixedNavierStokes + SUPG/LSIC (Taylor-Hood): the velocity L2 rate drops to 2, because the
-//     viscous term is missing from the strong residual of SUPG (see CheckTaylorHoodSUPG); the
-//     undamped Newton method diverges on the 2D meshes with 4 and 8 divisions.
+//   - MixedNavierStokes + SUPG/LSIC (Taylor-Hood): same rates. The strong residual of SUPG includes
+//     the viscous term (second derivatives of the shape functions), so SUPG is consistent; without
+//     it (UseViscousResidual(false)) the velocity L2 rate drops to 2 (see CheckTaylorHoodSUPG).
+//   - NavierStokes with equal order elements of order k = 2, 3 (hierarchical): the strong residual
+//     includes the viscous term (second derivatives), and the rates are optimal (k+1, k, k).
+//     Only 2D (the 3D cases are tested for the Stokes problem in testStokes).
 //   - NavierStokes: SUPG/PSPG/LSIC stabilized formulation with equal order linear elements
 //     (P1/P1, Q1/Q1). The rates depend on the definition of the stabilization parameters, so
 //     they are only printed and the test checks that the errors decrease. The convergence of
@@ -80,13 +83,14 @@ const int kNewtonMaxIterations = 15;
 enum class Formulation {TaylorHood, TaylorHoodSUPG, EqualOrder};
 
 /// Errors {L2 velocity, H1 seminorm velocity, L2 pressure, L2 div(velocity)}
-VecDouble SolveNavierStokes(GeoMesh *gmesh, const StokesProblem &pb, Formulation form){
+/// (equal order elements of the given order)
+VecDouble SolveNavierStokes(GeoMesh *gmesh, const StokesProblem &pb, Formulation form, int order = 1){
     CompMesh *cmesh = nullptr;
     if (form == Formulation::EqualOrder){
         const ExactSolution exact(ViscosityStabilized(pb.dim));
         NavierStokes *mat = new NavierStokes(pb.domainId, pb.dim, kDensity, ViscosityStabilized(pb.dim));
         exact.Set(mat, pb.dim);
-        cmesh = CreateEqualOrderMesh(gmesh, pb, mat, exact.Traction(pb.dim));
+        cmesh = CreateEqualOrderMesh(gmesh, pb, mat, exact.Traction(pb.dim), order);
     } else {
         const ExactSolution exact(ViscosityStable(pb.dim));
         MixedNavierStokes *mat = new MixedNavierStokes(pb.domainId, pb.dim, kDensity, ViscosityStable(pb.dim));
@@ -115,10 +119,10 @@ VecDouble SolveNavierStokes(GeoMesh *gmesh, const StokesProblem &pb, Formulation
 /// Runs the refinement sequence and returns the errors of velocity (L2, H1) and pressure (L2)
 void RunSequence(const StokesProblem &pb, bool tensor, Formulation form, const std::vector<int> &ndivs,
                  std::vector<double> &h, std::vector<double> &errU, std::vector<double> &errH1,
-                 std::vector<double> &errP){
+                 std::vector<double> &errP, int order = 1){
     for (int ndiv : ndivs){
         GeoMesh *gmesh = ReadMesh(pb, tensor, ndiv);
-        VecDouble errors = SolveNavierStokes(gmesh, pb, form);
+        VecDouble errors = SolveNavierStokes(gmesh, pb, form, order);
         h.push_back(1./ndiv);
         errU.push_back(errors[0]);
         errH1.push_back(errors[1]);
@@ -138,10 +142,11 @@ void CheckTaylorHood(const StokesProblem &pb, bool tensor, const std::vector<int
     CHECK(PoissonConvergence::Rates(h, errP).back() >= 2. - 0.25);
 }
 
-/// Taylor-Hood + SUPG/LSIC. The strong residual of SUPG does not include the viscous term (the
-/// second derivatives of the shape functions are not available), which makes SUPG inconsistent for
-/// the quadratic velocity: the velocity L2 error converges with rate 2 instead of 3. The test
-/// checks the rates obtained: u H1 2, u L2 >= 2 and p L2 >= 2 (with the usual margin of 0.25).
+/// Taylor-Hood + SUPG/LSIC: checks the theoretical rates u L2 3, u H1 2 and p L2 >= 2 (with the
+/// usual margin of 0.25). They depend on the viscous term -mu div(grad u + grad u^T) in the strong
+/// residual of SUPG (computed with the second derivatives of the shape functions): without it SUPG
+/// is inconsistent for the quadratic velocity and the velocity L2 rate drops to 2 (2D, 64
+/// divisions: u L2 1.5e-4 instead of 1.8e-5, p L2 7.9e-4 instead of 1.0e-4).
 void CheckTaylorHoodSUPG(const StokesProblem &pb, bool tensor, const std::vector<int> &ndivs){
     std::vector<double> h, errU, errH1, errP;
     RunSequence(pb, tensor, Formulation::TaylorHoodSUPG, ndivs, h, errU, errH1, errP);
@@ -151,7 +156,7 @@ void CheckTaylorHoodSUPG(const StokesProblem &pb, bool tensor, const std::vector
 
     INFO(label);
     CHECK(PoissonConvergence::Rates(h, errH1).back() == Approx(2.).margin(0.25));
-    CHECK(PoissonConvergence::Rates(h, errU).back() >= 2. - 0.25);
+    CHECK(PoissonConvergence::Rates(h, errU).back() == Approx(3.).margin(0.25));
     CHECK(PoissonConvergence::Rates(h, errP).back() >= 2. - 0.25);
 }
 
@@ -170,6 +175,20 @@ void CheckStabilized(const StokesProblem &pb, bool tensor, const std::vector<int
         CHECK(errH1[i] < errH1[i-1]);
         CHECK(errP[i] < errP[i-1]);
     }
+}
+
+/// SUPG/PSPG/LSIC stabilized with equal order elements of order k >= 2 (hierarchical shape
+/// functions): checks the optimal rates of u (L2 k+1, H1 k) and p (L2 >= k), obtained with the
+/// viscous term in the strong residual (second derivatives of the shape functions)
+void CheckStabilizedHighOrder(const StokesProblem &pb, bool tensor, int order, const std::vector<int> &ndivs){
+    std::vector<double> h, errU, errH1, errP;
+    RunSequence(pb, tensor, Formulation::EqualOrder, ndivs, h, errU, errH1, errP, order);
+
+    const std::string label = "Navier-Stokes " + std::to_string(pb.dim) + "D stabilized (SUPG/PSPG/LSIC) - " + ElementName(pb.dim, tensor, order, order);
+    PoissonConvergence::CheckRates(label + " (velocity)", order, h, errU, errH1);
+    PrintPressure(h, errP);
+    INFO(label << " (pressure)");
+    CHECK(PoissonConvergence::Rates(h, errP).back() >= order - 0.25);
 }
 
 TEST_CASE("NavierStokes_2D_Stable_TaylorHood","[NavierStokes][stable][2D]")
@@ -231,3 +250,16 @@ TEST_CASE("NavierStokes_3D_Stabilized","[NavierStokes][stabilized][3D]")
         CheckStabilized(kProblem3D, true, {4, 8, 16});
     }
 }
+
+TEST_CASE("NavierStokes_2D_Stabilized_HighOrder","[NavierStokes][stabilized][highorder][2D]")
+{
+    for (int order : {2, 3}){
+        SECTION("Triangles P" + std::to_string(order)){
+            CheckStabilizedHighOrder(kProblem2D, false, order, {8, 16, 32});
+        }
+        SECTION("Quadrilaterals Q" + std::to_string(order)){
+            CheckStabilizedHighOrder(kProblem2D, true, order, {8, 16, 32});
+        }
+    }
+}
+

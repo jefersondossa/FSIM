@@ -44,8 +44,11 @@ void ElementMixed::ComputeElContribution(MatrixDouble &jacobianNRMatrix, VecDoub
         nstate = this->fWeakForm->NState();
     }
 
+    // second derivatives of the shape functions, when the mixed weak form asks for them
+    const bool needsD2 = this->fWeakForm && this->fWeakForm->NeedsSecondDerivatives(this->fIntegData);
     for (int i = 0; i < fSubElements.size(); i++){
         auto &integdata = fSubElements[i]->IntegrationData();
+        integdata.fNeedsD2Phi = needsD2;
         integdata.fNeedsDSol = true;
         if (fSubElements[i]->GetWeakForm()){
             nstate = fSubElements[i]->GetWeakForm()->NState();
